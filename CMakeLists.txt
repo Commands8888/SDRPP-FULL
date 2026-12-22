@@ -138,6 +138,11 @@ find_package(Threads REQUIRED)
 
 # Set a default install prefix
 
+# Linux packages install under /usr unless the caller explicitly overrides it.
+if (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "..." FORCE)
+endif ()
+
 # Configure toolchain for android
 if (ANDROID)
     set(CMAKE_SHARED_LINKER_FLAGS
