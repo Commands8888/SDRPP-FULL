@@ -8,10 +8,6 @@ endif ()
 # Main code
 file(GLOB_RECURSE SRC "src/*.cpp" "src/*.c")
 
-if (MSVC)
-    set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-endif ()
-
 # Configure backend sources
 if (OPT_BACKEND_GLFW)
     file(GLOB_RECURSE BACKEND_SRC "backends/glfw/*.cpp" "backends/glfw/*.c")
@@ -28,22 +24,9 @@ if (SDRPP_RUNTIME_OUTPUT_DIRECTORY)
 endif ()
 
 add_library(sdrpp_core SHARED ${SRC} ${BACKEND_SRC})
-if (MSVC AND SDRPP_RUNTIME_OUTPUT_DIRECTORY)
-    add_custom_command(TARGET sdrpp_core POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E remove -f
-            "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/$<TARGET_FILE_NAME:sdrpp_core>"
-        VERBATIM)
-endif ()
-
 target_compile_definitions(sdrpp_core PRIVATE
     SDRPP_IS_CORE
     "FLOG_ANDROID_TAG=\"SDRPP-FULL\"")
-if (USE_BUNDLE_DEFAULTS)
-    target_compile_definitions(sdrpp_core PRIVATE IS_MACOS_BUNDLE)
-endif ()
-if (MSVC)
-    target_compile_definitions(sdrpp_core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-endif ()
 
 # Set the install prefix
 target_compile_definitions(sdrpp_core PUBLIC INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
@@ -159,10 +142,7 @@ if (NOT ANDROID)
     target_link_libraries(sdrpp_core PUBLIC OpenGL::GL)
 endif ()
 
-if (MSVC)
-    # WinSock2
-    target_link_libraries(sdrpp_core PUBLIC wsock32 ws2_32 iphlpapi advapi32)
-elseif (ANDROID)
+if (ANDROID)
     target_include_directories(sdrpp_core PUBLIC
         ${ANDROID_NDK}/sources/android/native_app_glue
     )
