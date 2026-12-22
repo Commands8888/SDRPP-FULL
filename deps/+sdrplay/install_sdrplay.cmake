@@ -38,27 +38,40 @@ endif ()
 # turned up nothing.
 set(_so_candidates "")
 if (DEFINED ARCH AND NOT "${ARCH}" STREQUAL "")
+    # Linux installer: select only the requested architecture. Never fall back
+    # to another architecture's library; that produces a misleading successful
+    # install followed by a linker "file in wrong format" failure downstream.
     file(GLOB_RECURSE _so_candidates
         LIST_DIRECTORIES FALSE
         "${SCRATCH}/*/${ARCH}/${SO_VERSIONED}"
         "${SCRATCH}/${ARCH}/${SO_VERSIONED}")
-endif ()
-if (NOT _so_candidates)
+    if (NOT _so_candidates)
+        file(GLOB_RECURSE _available_arch_libs
+            LIST_DIRECTORIES FALSE
+            "${SCRATCH}/**/libsdrplay_api.so.*")
+        string(REPLACE ";" "\n  " _listing "${_available_arch_libs}")
+        message(FATAL_ERROR
+            "install_sdrplay.cmake: no ${ARCH} build of ${SO_VERSIONED} found under ${SCRATCH}. "
+            "Available libraries:\n  ${_listing}")
+    endif ()
+else ()
+    # macOS universal package: it contains a library for each architecture in
+    # one universal file, so search for the requested version without ARCH.
     file(GLOB_RECURSE _so_candidates
         LIST_DIRECTORIES FALSE
         "${SCRATCH}/**/${SO_VERSIONED}")
-endif ()
-if (NOT _so_candidates)
-    file(GLOB_RECURSE _so_candidates
-        LIST_DIRECTORIES FALSE
-        "${SCRATCH}/**/libsdrplay_api.so.*")
-endif ()
-if (NOT _so_candidates)
-    file(GLOB_RECURSE _all_contents LIST_DIRECTORIES FALSE "${SCRATCH}/*")
-    string(REPLACE ";" "\n  " _listing "${_all_contents}")
-    message(FATAL_ERROR
-        "install_sdrplay.cmake: ${SO_VERSIONED} not found under ${SCRATCH}. "
-        "Contents:\n  ${_listing}")
+    if (NOT _so_candidates)
+        file(GLOB_RECURSE _so_candidates
+            LIST_DIRECTORIES FALSE
+            "${SCRATCH}/**/libsdrplay_api.so.*")
+    endif ()
+    if (NOT _so_candidates)
+        file(GLOB_RECURSE _all_contents LIST_DIRECTORIES FALSE "${SCRATCH}/*")
+        string(REPLACE ";" "\n  " _listing "${_all_contents}")
+        message(FATAL_ERROR
+            "install_sdrplay.cmake: ${SO_VERSIONED} not found under ${SCRATCH}. "
+            "Contents:\n  ${_listing}")
+    endif ()
 endif ()
 
 # Prefer the candidate whose basename matches SO_VERSIONED exactly so the
