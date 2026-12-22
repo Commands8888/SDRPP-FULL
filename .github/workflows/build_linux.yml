@@ -2,35 +2,35 @@ name: Build Linux
 
 on:
   workflow_call:
-        inputs:
-            base_image:
-                required: true
-                type: string
-            runner:
-                required: true
-                type: string
-            artifact:
-                required: true
-                type: string
-            volk_package:
-                required: false
-                type: string
-                default: 'libvolk2-dev'
-            extra_apt:
-                required: false
-                type: string
-                default: ''
-            curl_source:
-                required: false
-                type: string
-                default: 'system'
-            version_full:
-                required: true
-                type: string
-            build_dsd:
-                required: false
-                type: boolean
-                default: false
+    inputs:
+        base_image:
+            required: true
+            type: string
+        runner:
+            required: true
+            type: string
+        artifact:
+            required: true
+            type: string
+        volk_package:
+            required: false
+            type: string
+            default: 'libvolk2-dev'
+        extra_apt:
+            required: false
+            type: string
+            default: ''
+        curl_source:
+            required: false
+            type: string
+            default: 'system'
+        version_full:
+            required: true
+            type: string
+        build_dsd:
+            required: false
+            type: boolean
+            default: false
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
