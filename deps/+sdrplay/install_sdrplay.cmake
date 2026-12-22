@@ -10,9 +10,9 @@
 # (.pkg expanded by `pkgutil --expand-full`) install flows. Differences
 # we paper over:
 #
-#   - Linux .run holds per-arch subdirectories (x86_64/, aarch64/,
-#     armv7l/, i686/). Caller passes ARCH so we can prefer the matching
-#     subtree; without ARCH (macOS universal .pkg) we just glob.
+#   - Linux .run holds per-arch subdirectories (amd64/, arm64/).
+#     Caller passes ARCH so we select only the matching subtree; without ARCH
+#     (macOS universal .pkg) we search for the universal versioned library.
 #   - macOS .pkg sometimes drops the .so without the exact minor-version
 #     suffix (libsdrplay_api.so.<major> or unversioned). The fallback
 #     glob accepts any libsdrplay_api.so.*; we rename to SO_VERSIONED so
