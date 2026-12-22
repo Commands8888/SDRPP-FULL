@@ -1,5 +1,5 @@
 #!/bin/bash
-# Both master builds and version tags publish to João's single stable release.
+# The main-branch Linux package workflow publishes to João's single stable release.
 set -euo pipefail
 package_dir=${1:?Usage: publish_linux_release.sh PACKAGE_DIR VERSION}
 version=${2:?VERSION is required}
