@@ -1,8 +1,7 @@
 name: Build SDRPP-FULL AppImage
 
 on:
-  workflow_dispatch:
-    workflow_call:
+  workflow_call:
         inputs:
             runner:
                 required: true
