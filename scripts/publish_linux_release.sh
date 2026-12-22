@@ -7,14 +7,19 @@ version=${2:?VERSION is required}
 : "${GITHUB_SHA:?}"
 : "${GH_TOKEN:?}"
 release_tag=Realease
-shopt -s nullglob
-files=("$package_dir"/*)
+mapfile -t files < <(find "$package_dir" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.AppImage' \) -print | sort)
 if [ "${#files[@]}" -eq 0 ]; then
     echo 'ERROR: no validated packages to publish' >&2
     exit 1
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+if ! gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+    gh release create "$release_tag" --repo "$GITHUB_REPOSITORY" \
+        --target "$GITHUB_SHA" \
+        --title "SDRPP-FULL v${version}" \
+        --notes "Stable Linux packages for SDRPP-FULL v${version}."
+fi
 release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" --jq .id)
 gh release upload "$release_tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
@@ -51,6 +56,3 @@ else
 fi
 gh release edit "$release_tag" --repo "$GITHUB_REPOSITORY" \
     --title "SDRPP-FULL v${version}" --latest --notes-file "$tmp/notes.md"
-if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-    gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-fi
