@@ -2,19 +2,19 @@ name: Build SDRPP-FULL AppImage
 
 on:
   workflow_call:
-        inputs:
-            runner:
-                required: true
-                type: string
-            arch:
-                required: true
-                type: string
-            artifact:
-                required: true
-                type: string
-            version_full:
-                required: true
-                type: string
+    inputs:
+        runner:
+            required: true
+            type: string
+        arch:
+            required: true
+            type: string
+        artifact:
+            required: true
+            type: string
+        version_full:
+            required: true
+            type: string
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
