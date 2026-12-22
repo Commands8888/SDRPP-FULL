@@ -306,9 +306,9 @@ private:
     static void menuSelected(void* ctx) {
         RTLSDRSourceModule* _this = (RTLSDRSourceModule*)ctx;
         core::setInputSampleRate(_this->sampleRate);
-        // 100 kHz (direct sampling) - 1.75 GHz; the manager shifts this by the
-        // tuning offset for up/down-converters.
-        sigpath::sourceManager.setTuningLimits(100000.0, 1750000000.0); // 100 kHz - 1.75 GHz
+        // Keep the selector open down to 0 Hz so VLF frequencies can be entered.
+        // The usable reception range still depends on the connected RTL-SDR frontend.
+        sigpath::sourceManager.setTuningLimits(0.0, 1750000000.0); // 0 Hz - 1.75 GHz
         flog::info("RTLSDRSourceModule '{0}': Menu Select!", _this->name);
     }
 
