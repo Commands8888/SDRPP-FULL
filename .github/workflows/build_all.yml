@@ -1,11 +1,8 @@
 name: Build SDRPP-FULL Linux
 
 on:
-    # The smaller Linux workflow handles every main push; this matrix
-    # validates pull requests and publishes version tags.
-    push:
-        tags:
-        - 'v[0-9]*.[0-9]*.[0-9]*'
+    # The stable package workflow publishes main-branch Linux packages.
+    # This workflow validates the broader Linux matrix on PRs and manual runs.
     pull_request:
         branches: [main]
     workflow_dispatch:
@@ -67,22 +64,6 @@ jobs:
             else
               echo "appimage=false" >> $GITHUB_OUTPUT
             fi
-
-        # On tag pushes, verify the tag matches the version in version.h before
-        # starting expensive platform builds; fails the job (and everything
-        # depending on it) rather than being a separate no-op job on non-tag runs.
-        - name: Check tag vs version.h
-          if: github.ref_type == 'tag'
-          env:
-            TAG: ${{ github.ref_name }}
-            HEADER_VER: ${{ steps.read.outputs.version }}
-          run: |
-            EXPECTED="v${HEADER_VER}"
-            if [ "$TAG" != "$EXPECTED" ]; then
-              echo "ERROR: tag '${TAG}' does not match version.h ('${EXPECTED}')"
-              exit 1
-            fi
-            echo "Tag ${TAG} matches version.h — OK"
 
     build_linux:
         strategy:
@@ -269,31 +250,6 @@ jobs:
           with:
             name: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-all
             path: sdrpp_all/
-
-    create_release:
-        needs: [prepare, create_full_archive]
-        runs-on: ubuntu-latest
-        permissions:
-          contents: write
-        if: github.ref_type == 'tag'
-
-        steps:
-        - uses: actions/checkout@v5
-
-        # Only the merged -all bundle is needed here; pulling it by name (into a
-        # dir of the same name) avoids re-downloading all ~25 per-platform
-        # Linux artifacts that create_full_archive already merged into it.
-        - name: Download All Builds
-          uses: actions/download-artifact@v7
-          with:
-            name: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-all
-            path: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-all
-
-        - name: Publish the single stable Linux release
-          env:
-            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-            VER: ${{ needs.prepare.outputs.version }}
-          run: bash scripts/publish_linux_release.sh "SDRPP-FULL-v${VER}-all" "$VER"
 
     check_spelling:
         runs-on: ubuntu-latest
