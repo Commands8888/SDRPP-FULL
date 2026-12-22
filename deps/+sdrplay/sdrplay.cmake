@@ -107,20 +107,15 @@ elseif (UNIX AND NOT APPLE)
     set(_sdrplay_run_basename SDRplay_RSP_API-Linux-${_sdrplay_run_version})
     set(_sdrplay_run_url https://www.sdrplay.com/software/${_sdrplay_run_basename}.run)
 
-    # Inner archive's per-arch directory names mirror `uname -m` on the targets
-    # SDRplay supports. CMAKE_SYSTEM_PROCESSOR can come through as either
-    # `aarch64`/`arm64` and `x86_64`/`amd64` depending on the toolchain, so
-    # normalize both spellings.
+    # The SDRplay Linux installer uses Debian-style directory names,
+    # not uname -m spellings: x86_64 is stored in amd64/ and aarch64 in arm64/.
+    # Keep this mapping exact so the installer never selects a foreign binary.
     if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-        set(_sdrplay_arch_dir x86_64)
+        set(_sdrplay_arch_dir amd64)
     elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
-        set(_sdrplay_arch_dir aarch64)
-    elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^armv7")
-        set(_sdrplay_arch_dir armv7l)
-    elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^(i686|i386)$")
-        set(_sdrplay_arch_dir i686)
+        set(_sdrplay_arch_dir arm64)
     else ()
-        message(FATAL_ERROR "SDRplay: unsupported Linux host architecture '${CMAKE_SYSTEM_PROCESSOR}'")
+        message(FATAL_ERROR "SDRplay: unsupported Linux host architecture '${CMAKE_SYSTEM_PROCESSOR}' (supported: x86_64, aarch64)")
     endif ()
 
     find_program(_sdrplay_7z NAMES 7z 7zz 7za)
