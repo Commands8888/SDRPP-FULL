@@ -236,7 +236,12 @@ private:
             }
             else {
                 ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-                if (ImGui::InputFloat(("##_radio_bw_" + _this->name).c_str(), &_this->bandwidth, 1, 100, "%.0f")) {
+                if (ImGui::SliderFloat(("##_radio_bw_" + _this->name).c_str(),
+                                       &_this->bandwidth,
+                                       _this->minBandwidth,
+                                       _this->maxBandwidth,
+                                       "%.0f Hz",
+                                       ImGuiSliderFlags_Logarithmic)) {
                     _this->bandwidth = std::clamp<float>(_this->bandwidth, _this->minBandwidth, _this->maxBandwidth);
                     changed = true;
                 }
