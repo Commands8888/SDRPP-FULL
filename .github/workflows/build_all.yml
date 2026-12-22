@@ -7,8 +7,8 @@ on:
         branches: [main]
     workflow_dispatch:
 
-# Linux build jobs only need read access. The tagged-release job gets
-# contents: write separately for publishing artifacts.
+# Linux validation jobs only need read access. Stable package publishing is handled
+# by build_ubuntu_deb.yml on main pushes.
 permissions:
   contents: read
   actions: read      # Standard workflow permission
@@ -18,9 +18,8 @@ env:
 
 jobs:
     prepare:
-        # Version read, AppImage change-detection, and tag validation in one job:
-        # they all just need a single full-history checkout and none warrant
-        # their own runner.
+        # Version read and AppImage change-detection share one full-history checkout;
+        # neither needs a separate runner.
         runs-on: ubuntu-latest
         outputs:
             version: ${{ steps.read.outputs.version }}
@@ -39,7 +38,7 @@ jobs:
             echo "version_full=$VERSION_FULL" >> $GITHUB_OUTPUT
 
         # On PRs, AppImage builds are gated on whether AppImage-relevant files changed
-        # (saves ~30 min of CI on the average PR). On tag/dispatch, always build.
+        # (saves ~30 min of CI on the average PR). Manual runs always build.
         - id: filter
           run: |
             if [ "${{ github.event_name }}" != "pull_request" ]; then
