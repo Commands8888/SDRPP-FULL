@@ -7,9 +7,8 @@
 # from an advertised branch, so ExternalProject's git clone cannot check it out.
 add_cmake_project(librfnm
     URL            https://github.com/AlexandreRouma/librfnm/archive/4e804ec4e77b7f5f1082bafb203f5ad97d65f85a.tar.gz
-    SOURCE_SUBDIR  librfnm-4e804ec4e77b7f5f1082bafb203f5ad97d65f85a
     PATCH_COMMAND  ${CMAKE_COMMAND}
-                       -DSRC=<SOURCE_DIR>/librfnm-4e804ec4e77b7f5f1082bafb203f5ad97d65f85a
+                       -DSRC=<SOURCE_DIR>
                        -P ${CMAKE_CURRENT_LIST_DIR}/patch_librfnm.cmake
     CMAKE_ARGS
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON
