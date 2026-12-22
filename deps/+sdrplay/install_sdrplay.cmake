@@ -10,9 +10,9 @@
 # (.pkg expanded by `pkgutil --expand-full`) install flows. Differences
 # we paper over:
 #
-#   - Linux .run holds per-arch subdirectories (x86_64/, aarch64/,
-#     armv7l/, i686/). Caller passes ARCH so we can prefer the matching
-#     subtree; without ARCH (macOS universal .pkg) we just glob.
+#   - Linux .run holds per-arch subdirectories (amd64/, arm64/).
+#     Caller passes ARCH so we select only the matching subtree; without ARCH
+#     (macOS universal .pkg) we search for the universal versioned library.
 #   - macOS .pkg sometimes drops the .so without the exact minor-version
 #     suffix (libsdrplay_api.so.<major> or unversioned). The fallback
 #     glob accepts any libsdrplay_api.so.*; we rename to SO_VERSIONED so
@@ -38,27 +38,40 @@ endif ()
 # turned up nothing.
 set(_so_candidates "")
 if (DEFINED ARCH AND NOT "${ARCH}" STREQUAL "")
+    # Linux installer: select only the requested architecture. Never fall back
+    # to another architecture's library; that produces a misleading successful
+    # install followed by a linker "file in wrong format" failure downstream.
     file(GLOB_RECURSE _so_candidates
         LIST_DIRECTORIES FALSE
         "${SCRATCH}/*/${ARCH}/${SO_VERSIONED}"
         "${SCRATCH}/${ARCH}/${SO_VERSIONED}")
-endif ()
-if (NOT _so_candidates)
+    if (NOT _so_candidates)
+        file(GLOB_RECURSE _available_arch_libs
+            LIST_DIRECTORIES FALSE
+            "${SCRATCH}/**/libsdrplay_api.so.*")
+        string(REPLACE ";" "\n  " _listing "${_available_arch_libs}")
+        message(FATAL_ERROR
+            "install_sdrplay.cmake: no ${ARCH} build of ${SO_VERSIONED} found under ${SCRATCH}. "
+            "Available libraries:\n  ${_listing}")
+    endif ()
+else ()
+    # macOS universal package: it contains a library for each architecture in
+    # one universal file, so search for the requested version without ARCH.
     file(GLOB_RECURSE _so_candidates
         LIST_DIRECTORIES FALSE
         "${SCRATCH}/**/${SO_VERSIONED}")
-endif ()
-if (NOT _so_candidates)
-    file(GLOB_RECURSE _so_candidates
-        LIST_DIRECTORIES FALSE
-        "${SCRATCH}/**/libsdrplay_api.so.*")
-endif ()
-if (NOT _so_candidates)
-    file(GLOB_RECURSE _all_contents LIST_DIRECTORIES FALSE "${SCRATCH}/*")
-    string(REPLACE ";" "\n  " _listing "${_all_contents}")
-    message(FATAL_ERROR
-        "install_sdrplay.cmake: ${SO_VERSIONED} not found under ${SCRATCH}. "
-        "Contents:\n  ${_listing}")
+    if (NOT _so_candidates)
+        file(GLOB_RECURSE _so_candidates
+            LIST_DIRECTORIES FALSE
+            "${SCRATCH}/**/libsdrplay_api.so.*")
+    endif ()
+    if (NOT _so_candidates)
+        file(GLOB_RECURSE _all_contents LIST_DIRECTORIES FALSE "${SCRATCH}/*")
+        string(REPLACE ";" "\n  " _listing "${_all_contents}")
+        message(FATAL_ERROR
+            "install_sdrplay.cmake: ${SO_VERSIONED} not found under ${SCRATCH}. "
+            "Contents:\n  ${_listing}")
+    endif ()
 endif ()
 
 # Prefer the candidate whose basename matches SO_VERSIONED exactly so the

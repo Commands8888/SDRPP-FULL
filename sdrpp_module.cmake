@@ -16,15 +16,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${SDRPP_CORE_ROOT}"
     "${SDRPP_CORE_ROOT}/imgui")
 set_target_properties(${PROJECT_NAME} PROPERTIES PREFIX "")
-if (MSVC AND SDRPP_MODULE_RUNTIME_OUTPUT_DIRECTORY)
-    set_target_properties(${PROJECT_NAME} PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${SDRPP_MODULE_RUNTIME_OUTPUT_DIRECTORY}")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E remove -f
-            "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
-        VERBATIM)
-endif ()
-
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
 
 # Install directives

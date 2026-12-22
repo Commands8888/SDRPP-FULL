@@ -60,10 +60,6 @@ option(OPT_BUILD_USRP_SOURCE "Build USRP Source Module (libuhd)" OFF)
 # Sinks
 option(OPT_BUILD_ANDROID_AUDIO_SINK "Build Android Audio Sink Module (Dependencies: AAudio, only for android)" OFF)
 option(OPT_BUILD_AUDIO_SINK "Build Audio Sink Module (Dependencies: rtaudio)" ON)
-# Native CoreAudio output needs no third-party audio library: default it on
-# where it can build, force it off everywhere else.
-include(CMakeDependentOption)
-cmake_dependent_option(OPT_BUILD_MACOS_COREAUDIO_SINK "Build the native CoreAudio Sink Module (no dependencies required, only for macOS)" ON "APPLE" OFF)
 option(OPT_BUILD_NETWORK_SINK "Build Audio Network Sink Module (no dependencies required)" ON)
 option(OPT_BUILD_NEW_PORTAUDIO_SINK "Build the new PortAudio Sink Module (Dependencies: portaudio)" OFF)
 option(OPT_BUILD_PORTAUDIO_SINK "Build PortAudio Sink Module (Dependencies: portaudio)" OFF)
@@ -103,34 +99,6 @@ option(OPT_BUILD_WEBSDR_VIEW "Build WebSDR View module (no dependencies required
 
 # Other options
 option(USE_INTERNAL_LIBCORRECT "Use an internal version of libcorrect" ON)
-option(USE_BUNDLE_DEFAULTS "Set the default resource and module directories to the right ones for a MacOS .app" OFF)
-option(COPY_MSVC_REDISTRIBUTABLES "Copy over the Visual C++ Redistributable" OFF)
-
-# SDRplay distributes its API as a closed-source binary. Available variants:
-#   - Linux x86_64 / Windows x86 / Windows x64: shipped per-arch and supported.
-#   - macOS: shipped as a universal .pkg (x86_64 + arm64 fat binary) — both
-#     Apple Silicon and Intel resolve through deps/+sdrplay/install_macos.cmake.
-#   - Linux ARM / Windows ARM64 / Android: no usable binary, auto-disable.
-# The recipe and plugin both gate on OPT_BUILD_SDRPLAY_SOURCE, so flipping it
-# OFF here centralizes the policy for every entry point (CI scripts, dev
-# builds, IDEs).
-if (OPT_BUILD_SDRPLAY_SOURCE)
-    set(_sdrplay_unsupported "")
-    if (ANDROID)
-        set(_sdrplay_unsupported "Android")
-    elseif (WIN32 AND (CMAKE_GENERATOR_PLATFORM MATCHES "^ARM64"
-                       OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)"))
-        set(_sdrplay_unsupported "Windows on ARM64")
-    elseif (UNIX AND NOT APPLE AND NOT ANDROID
-            AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|armv6|armv7)")
-        set(_sdrplay_unsupported "Linux ${CMAKE_SYSTEM_PROCESSOR}")
-    endif ()
-    if (_sdrplay_unsupported)
-        message(STATUS "SDRplay: no upstream binary available for ${_sdrplay_unsupported}; disabling OPT_BUILD_SDRPLAY_SOURCE")
-        set(OPT_BUILD_SDRPLAY_SOURCE OFF CACHE BOOL
-            "Build SDRplay Source Module (Dependencies: libsdrplay)" FORCE)
-    endif ()
-endif ()
 
 include(${CMAKE_SOURCE_DIR}/cmake/sdrpp_collect_required_deps.cmake)
 sdrpp_collect_required_dep_roots(_sdrpp_dep_root_packages_auto)
@@ -149,16 +117,10 @@ endif ()
 # Module cmake path
 set(SDRPP_MODULE_CMAKE "${CMAKE_SOURCE_DIR}/sdrpp_module.cmake")
 
-# Build-tree runtime layout: the application and core runtime library live
-# together, while SDR++ plugins keep their existing per-module output layout.
-if (MSVC)
-    set(SDRPP_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
-elseif (NOT ANDROID)
-    if (CMAKE_CONFIGURATION_TYPES)
-        set(SDRPP_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
-    else ()
-        set(SDRPP_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-    endif ()
+# Linux build-tree runtime layout: the application and plugins share the
+# build directory, matching the Debian and AppImage packaging layout.
+if (NOT ANDROID)
+    set(SDRPP_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif ()
 if (SDRPP_RUNTIME_OUTPUT_DIRECTORY)
     set(SDRPP_MODULE_RUNTIME_OUTPUT_DIRECTORY "${SDRPP_RUNTIME_OUTPUT_DIRECTORY}/modules")
@@ -175,13 +137,11 @@ set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 
 # Set a default install prefix
+
+# Linux packages install under /usr unless the caller explicitly overrides it.
 if (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
-        set(CMAKE_INSTALL_PREFIX "/usr/local" CACHE PATH "..." FORCE)
-    else()
-        set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "..." FORCE)
-    endif()
-endif()
+    set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "..." FORCE)
+endif ()
 
 # Configure toolchain for android
 if (ANDROID)
@@ -194,7 +154,7 @@ endif ()
 
 # Provide sdrpp_link_dep() helper to all module subdirectories. Try Config.cmake
 # first, fall back to pkg-config — keeps Linux apt/dpkg flow working while
-# letting Windows resolve via our deps install prefix.
+# keeping Linux distro package discovery working.
 include(${CMAKE_SOURCE_DIR}/cmake/sdrpp_find_dep.cmake)
 
 # Debug menu: off by default. Compiled in for
@@ -202,8 +162,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/sdrpp_find_dep.cmake)
 #      build (GITHUB_REF_TYPE is "tag" only when a pushed vX.Y.Z tag is being
 #      built; the docker-based Linux/AppImage workflows forward the two
 #      GITHUB_* variables into the container), and
-#   2) Debug configurations — per-config generator expression, so
-#      multi-config generators (MSVC) get it in Debug builds only.
+#   2) Debug configurations — per-config generator expression.
 # All other builds compile the menu out along with the ImGui demo window it
 # references (IMGUI_DISABLE_DEMO_WINDOWS turns imgui_demo.cpp into empty
 # stubs; the symbols remain, keeping the generated exports.def valid).
@@ -283,7 +242,6 @@ sdrpp_add_optional_modules(
 sdrpp_add_optional_modules(
     ANDROID_AUDIO_SINK:sink_modules/android_audio_sink
     AUDIO_SINK:sink_modules/audio_sink
-    MACOS_COREAUDIO_SINK:sink_modules/macos_coreaudio_sink
     PORTAUDIO_SINK:sink_modules/portaudio_sink
     NETWORK_SINK:sink_modules/network_sink
     NEW_PORTAUDIO_SINK:sink_modules/new_portaudio_sink
@@ -329,13 +287,7 @@ if (SDRPP_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${SDRPP_RUNTIME_OUTPUT_DIRECTORY}")
 endif ()
 
-if (MSVC)
-    # utf8.manifest opts the process into the UTF-8 ANSI codepage (Win10 1903+);
-    # CMake merges it into the linker-generated manifest via mt.exe.
-    add_executable(sdrpp "src/main.cpp" "win32/resources.rc" "win32/utf8.manifest")
-else ()
-    add_executable(sdrpp "src/main.cpp")
-endif ()
+add_executable(sdrpp "src/main.cpp")
 
 set_target_properties(sdrpp PROPERTIES OUTPUT_NAME "sdrpp-full")
 
@@ -344,69 +296,6 @@ target_link_libraries(sdrpp PRIVATE sdrpp_core Threads::Threads)
 # libcurl is resolved by deps/+libcurl (bundled profiles) or via the distro
 # package (Linux). Static deps builds absorb it into sdrpp_core; system mode
 # picks up the distro libcurl through the dynamic linker's default search.
-
-# Copy dynamic libs over
-if (MSVC)
-    if (CMAKE_VERSION VERSION_LESS 3.21)
-        message(FATAL_ERROR "MSVC builds require CMake 3.21 or newer for $<TARGET_RUNTIME_DLLS> runtime DLL staging.")
-    endif ()
-
-    get_property(_sdrpp_plugin_targets GLOBAL PROPERTY SDRPP_PLUGIN_TARGETS)
-    set(_sdrpp_runtime_targets sdrpp ${_sdrpp_plugin_targets})
-    list(REMOVE_DUPLICATES _sdrpp_runtime_targets)
-
-    set(_sdrpp_runtime_source_dirs "")
-    foreach (_pp ${CMAKE_PREFIX_PATH})
-        if (EXISTS "${_pp}/bin")
-            list(APPEND _sdrpp_runtime_source_dirs "${_pp}/bin")
-        endif ()
-    endforeach ()
-    list(REMOVE_DUPLICATES _sdrpp_runtime_source_dirs)
-
-    set(_sdrpp_runtime_manifest "${CMAKE_CURRENT_BINARY_DIR}/sdrpp_runtime_dlls_$<CONFIG>.cmake")
-    set(_sdrpp_runtime_manifest_content "set(SDRPP_RUNTIME_DLLS\n")
-    foreach (_target IN LISTS _sdrpp_runtime_targets)
-        string(APPEND _sdrpp_runtime_manifest_content "    [=[$<TARGET_RUNTIME_DLLS:${_target}>]=]\n")
-    endforeach ()
-    string(APPEND _sdrpp_runtime_manifest_content ")\nset(SDRPP_RUNTIME_SOURCE_DIRS\n")
-    foreach (_dir IN LISTS _sdrpp_runtime_source_dirs)
-        string(APPEND _sdrpp_runtime_manifest_content "    [=[${_dir}]=]\n")
-    endforeach ()
-    string(APPEND _sdrpp_runtime_manifest_content ")\n")
-    file(GENERATE OUTPUT "${_sdrpp_runtime_manifest}" CONTENT "${_sdrpp_runtime_manifest_content}")
-
-    get_filename_component(_sdrpp_msvc_bin_dir "${CMAKE_LINKER}" DIRECTORY)
-    find_program(_sdrpp_dumpbin dumpbin HINTS "${_sdrpp_msvc_bin_dir}" NO_DEFAULT_PATH)
-
-    add_custom_command(TARGET sdrpp POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/root" "$<TARGET_FILE_DIR:sdrpp>"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:sdrpp>/recordings"
-        COMMENT "Copying Windows runtime root skeleton")
-
-    add_custom_command(TARGET sdrpp POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-            -DRUNTIME_MANIFEST="${_sdrpp_runtime_manifest}"
-            -DDST="$<TARGET_FILE_DIR:sdrpp>"
-            -DRUNTIME_DEPENDENCIES_COMMAND="${_sdrpp_dumpbin}"
-            -P "${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake"
-        COMMENT "Copying linked runtime DLLs")
-
-    if (COPY_MSVC_REDISTRIBUTABLES)
-        # Get the list of Visual C++ runtime DLLs
-        set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP True)
-        include(InstallRequiredSystemLibraries)
-
-        add_custom_target(do_always_msvc ALL
-            COMMAND ${CMAKE_COMMAND}
-                -DCONFIG="$<CONFIG>"
-                -DDST="$<TARGET_FILE_DIR:sdrpp>"
-                "-DREDIST_DLLS=${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}"
-                -P "${CMAKE_SOURCE_DIR}/cmake/copy_msvc_redist.cmake"
-            COMMENT "Copying MSVC redistributables"
-            VERBATIM)
-        add_dependencies(do_always_msvc sdrpp)
-    endif ()
-endif ()
 
 # Create module cmake file
 configure_file(${CMAKE_SOURCE_DIR}/sdrpp_module.cmake ${CMAKE_CURRENT_BINARY_DIR}/sdrpp_module.cmake @ONLY)
@@ -433,58 +322,6 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
             install(FILES ${_sdrpp_bundled_dep_libs} DESTINATION lib)
         endif ()
     endif ()
-endif ()
-
-if (MSVC)
-    set(SDRPP_WINDOWS_BUNDLE_STAGE_ROOT "${CMAKE_BINARY_DIR}/stage/windows-bundle" CACHE INTERNAL "Root directory for Windows bundle staging" FORCE)
-    set(_sdrpp_windows_bundle_stage_dir "${SDRPP_WINDOWS_BUNDLE_STAGE_ROOT}/$<CONFIG>")
-    get_property(_sdrpp_plugin_targets GLOBAL PROPERTY SDRPP_PLUGIN_TARGETS)
-
-    add_custom_target(stage_windows_bundle
-        COMMAND ${CMAKE_COMMAND} -E remove_directory "${_sdrpp_windows_bundle_stage_dir}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${_sdrpp_windows_bundle_stage_dir}"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/root" "${_sdrpp_windows_bundle_stage_dir}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${_sdrpp_windows_bundle_stage_dir}/modules"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_FILE_DIR:sdrpp>" "${_sdrpp_windows_bundle_stage_dir}"
-        COMMENT "Staging Windows bundle under ${SDRPP_WINDOWS_BUNDLE_STAGE_ROOT}"
-        VERBATIM)
-    add_dependencies(stage_windows_bundle sdrpp)
-    if (TARGET do_always_msvc)
-        add_dependencies(stage_windows_bundle do_always_msvc)
-    endif ()
-
-    foreach (_sdrpp_plugin_target IN LISTS _sdrpp_plugin_targets)
-        add_dependencies(stage_windows_bundle ${_sdrpp_plugin_target})
-        add_custom_command(TARGET stage_windows_bundle POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${_sdrpp_plugin_target}>" "${_sdrpp_windows_bundle_stage_dir}/modules/"
-            VERBATIM)
-    endforeach ()
-endif ()
-
-if (APPLE)
-    set(SDRPP_MACOS_BUNDLE_STAGE_ROOT "${CMAKE_BINARY_DIR}/stage/macos-bundle" CACHE INTERNAL "Root directory for macOS bundle staging" FORCE)
-    set(_sdrpp_macos_bundle_dir "${SDRPP_MACOS_BUNDLE_STAGE_ROOT}/$<CONFIG>/SDR++-jp.app")
-    get_property(_sdrpp_plugin_targets GLOBAL PROPERTY SDRPP_PLUGIN_TARGETS)
-
-    set(_sdrpp_stage_macos_commands
-        COMMAND ${CMAKE_COMMAND} -E env
-            sh "${CMAKE_SOURCE_DIR}/macos/stage_macos_bundle.sh"
-            "${_sdrpp_macos_bundle_dir}"
-            "$<TARGET_FILE:sdrpp>"
-            "$<TARGET_FILE:sdrpp_core>")
-
-    foreach (_sdrpp_plugin_target IN LISTS _sdrpp_plugin_targets)
-        list(APPEND _sdrpp_stage_macos_commands "$<TARGET_FILE:${_sdrpp_plugin_target}>")
-    endforeach ()
-
-    add_custom_target(stage_macos_bundle
-        ${_sdrpp_stage_macos_commands}
-        COMMENT "Staging macOS app bundle under ${SDRPP_MACOS_BUNDLE_STAGE_ROOT}"
-        VERBATIM)
-    add_dependencies(stage_macos_bundle sdrpp sdrpp_core)
-    foreach (_sdrpp_plugin_target IN LISTS _sdrpp_plugin_targets)
-        add_dependencies(stage_macos_bundle ${_sdrpp_plugin_target})
-    endforeach ()
 endif ()
 
 # Create uninstall target

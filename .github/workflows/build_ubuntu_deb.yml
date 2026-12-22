@@ -2,8 +2,8 @@ name: Build SDRPP-FULL Linux packages
 
 # Lightweight Linux release path for SDRPP-FULL .deb and AppImage downloads.
 #
-# Calls the same reusable builders as Build Binaries. On every main update,
-# upload the Linux builds to João's existing stable release; manual runs keep artifacts.
+# Calls the reusable Linux builders. Main-branch pushes publish validated .deb and AppImage packages
+# to the single stable release; manual runs keep artifacts without publishing.
 
 on:
     push:
