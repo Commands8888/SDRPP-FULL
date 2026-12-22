@@ -27,6 +27,60 @@ bool isInArea(ImVec2 val, ImVec2 min, ImVec2 max) {
     return val.x >= min.x && val.x < max.x && val.y >= min.y && val.y < max.y;
 }
 
+static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cellMin,
+                             float cellWidth, float cellHeight,
+                             ImU32 litColor, ImU32 glowColor, ImU32 unlitColor) {
+    // Seven-segment bit order: A, B, C, D, E, F, G.
+    static const uint8_t masks[10] = {
+        0x3F, 0x06, 0x5B, 0x4F, 0x66,
+        0x6D, 0x7D, 0x07, 0x7F, 0x6F
+    };
+    digit = std::clamp(digit, 0, 9);
+
+    const float width = cellWidth * 0.80f;
+    const float height = cellHeight * 0.82f;
+    const float x = cellMin.x + (cellWidth - width) * 0.5f;
+    const float y = cellMin.y + (cellHeight - height) * 0.5f;
+    const float thickness = std::max(1.5f, std::min(width, height) * 0.105f);
+    const float middle = y + height * 0.5f;
+    const float right = x + width;
+    const float bottom = y + height;
+    const float gap = thickness * 0.18f;
+
+    const ImVec2 segmentMin[7] = {
+        ImVec2(x + thickness, y),
+        ImVec2(right - thickness, y + thickness),
+        ImVec2(right - thickness, middle + gap),
+        ImVec2(x + thickness, bottom - thickness),
+        ImVec2(x, middle + gap),
+        ImVec2(x, y + thickness),
+        ImVec2(x + thickness, middle - thickness * 0.5f)
+    };
+    const ImVec2 segmentMax[7] = {
+        ImVec2(right - thickness, y + thickness),
+        ImVec2(right, middle - gap),
+        ImVec2(right, bottom - thickness),
+        ImVec2(right - thickness, bottom),
+        ImVec2(x + thickness, bottom - thickness),
+        ImVec2(x + thickness, middle - gap),
+        ImVec2(right - thickness, middle + thickness * 0.5f)
+    };
+
+    const float glow = thickness * 0.65f;
+    for (int i = 0; i < 7; i++) {
+        const bool active = (masks[digit] & (1u << i)) != 0;
+        if (active) {
+            drawList->AddRectFilled(
+                ImVec2(segmentMin[i].x - glow, segmentMin[i].y - glow),
+                ImVec2(segmentMax[i].x + glow, segmentMax[i].y + glow),
+                glowColor, thickness
+            );
+        }
+        drawList->AddRectFilled(segmentMin[i], segmentMax[i],
+                                active ? litColor : unlitColor, thickness * 0.5f);
+    }
+}
+
 FrequencySelect::FrequencySelect() {
 }
 
@@ -60,7 +114,7 @@ void FrequencySelect::onPosChange() {
     }
     // commaOffset now holds the total accumulated comma width — reuse it for the
     // width cache rather than recomputing with a separate PushFont/CalcTextSize pair.
-    cachedWidth_ = (12 - firstDigit) * digitWidth + commaOffset + style::dp(17.0f);
+    cachedWidth_ = (12 - firstDigit) * digitWidth + commaOffset + style::dp(21.0f);
 }
 
 void FrequencySelect::incrementDigit(int i) {
@@ -125,7 +179,7 @@ float FrequencySelect::getWidth() {
         for (int i = firstDigit; i < 11; i++) {
             if ((i + 1) % 3 == 0) { commaCount++; }
         }
-        cachedWidth_ = (12 - firstDigit) * digitWidth + commaCount * commaWidth + style::dp(17.0f);
+        cachedWidth_ = (12 - firstDigit) * digitWidth + commaCount * commaWidth + style::dp(21.0f);
         // Don't update lastScaleEpoch here — draw() still needs to see the
         // change to recompute the digit position arrays.
     }
@@ -143,7 +197,7 @@ void FrequencySelect::draw() {
     ImVec2 commaSz = ImGui::CalcTextSize(".");
     // Snap the origin to whole pixels — a fractional baseline blurs the big
     // digits at fractional UI scales.
-    widgetPos.x = roundf(widgetPos.x);
+    widgetPos.x = roundf(widgetPos.x) + style::dp(4.0f);
     widgetPos.y = roundf(window->Pos.y + cursorPos.y - ((digitSz.y / 2.0f) - ceilf(15 * style::uiScale) - 5));
 
     // Recompute the first visible digit only when maxFreq or limitFreq changes
@@ -173,32 +227,43 @@ void FrequencySelect::draw() {
         onPosChange();
     }
 
-    ImU32 disabledColor = ImGui::GetColorU32(ImGuiCol_Text, 0.3f);
-    ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
+    // A dark, softly outlined bezel makes the frequency readout feel like a small radio LCD.
+    const float displayPadX = style::dp(4.0f);
+    const float displayPadY = style::dp(3.0f);
+    const ImVec2 displayMin(widgetPos.x - displayPadX, widgetPos.y - displayPadY);
+    const ImVec2 displayMax(digitBottomMaxs[11].x + displayPadX, digitBottomMaxs[11].y + displayPadY);
+    window->DrawList->AddRectFilled(displayMin, displayMax, IM_COL32(12, 17, 20, 250), style::dp(5.0f));
+    window->DrawList->AddRect(displayMin, displayMax, IM_COL32(126, 88, 43, 165),
+                              style::dp(5.0f), 0, style::dp(1.0f));
+    ImGui::ItemSize(ImRect(displayMin, displayMax));
 
-    
-    // Same rounded metrics as onPosChange() so drawn digits line up with the
-    // cached hitboxes.
+    // Same rounded metrics as onPosChange() so the seven-segment digits stay
+    // aligned with the original click, wheel and keyboard hitboxes.
     int digitWidth = (int)roundf(digitSz.x);
+    int digitHeight = (int)roundf(digitSz.y);
     int commaWidth = (int)roundf(commaSz.x);
     int commaOffset = 0;
-    float textOffset = (float)style::scale(11.0f);
     bool zeros = true;
-
-    ImGui::ItemSize(ImRect(digitTopMins[firstDigit], ImVec2(digitBottomMaxs[11].x + style::dp(17.0f), digitBottomMaxs[11].y)));
 
     for (int i = firstDigit; i < 12; i++) {
         if (digits[i] != 0) {
             zeros = false;
         }
         int pos = i - firstDigit;
-        sprintf(buf, "%d", digits[i]);
-        window->DrawList->AddText(ImVec2(widgetPos.x + (pos * digitWidth) + commaOffset, widgetPos.y),
-                                  zeros ? disabledColor : textColor, buf);
+        ImU32 litColor = zeros ? IM_COL32(255, 174, 73, 105) : IM_COL32(255, 185, 88, 255);
+        ImU32 glowColor = zeros ? IM_COL32(255, 142, 42, 12) : IM_COL32(255, 142, 42, 62);
+        ImU32 unlitColor = IM_COL32(255, 147, 55, 24);
+        drawDigitalDigit(window->DrawList, digits[i],
+                         ImVec2(widgetPos.x + (pos * digitWidth) + commaOffset, widgetPos.y),
+                         (float)digitWidth, (float)digitHeight,
+                         litColor, glowColor, unlitColor);
+
         if ((i + 1) % 3 == 0 && i < 11) {
+            const float dotX = widgetPos.x + (pos * digitWidth) + commaOffset + (commaWidth * 0.5f);
+            const float dotY = widgetPos.y + (digitHeight * 0.72f);
+            ImU32 dotColor = zeros ? IM_COL32(255, 174, 73, 95) : IM_COL32(255, 185, 88, 235);
+            window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
             commaOffset += commaWidth;
-            window->DrawList->AddText(ImVec2(widgetPos.x + (pos * digitWidth) + commaOffset + textOffset, widgetPos.y),
-                                      zeros ? disabledColor : textColor, ".");
         }
     }
 
@@ -219,7 +284,7 @@ void FrequencySelect::draw() {
         for (int i = firstDigit; i < 12; i++) {
             onDigit = false;
             if (isInArea(mousePos, digitTopMins[i], digitTopMaxs[i])) {
-                window->DrawList->AddRectFilled(digitTopMins[i], digitTopMaxs[i], IM_COL32(255, 0, 0, 75));
+                window->DrawList->AddRectFilled(digitTopMins[i], digitTopMaxs[i], IM_COL32(255, 184, 88, 45));
                 if (leftClick) {
                     pressDigit = i;
                     pressDir = 1;
@@ -228,7 +293,7 @@ void FrequencySelect::draw() {
                 onDigit = true;
             }
             if (isInArea(mousePos, digitBottomMins[i], digitBottomMaxs[i])) {
-                window->DrawList->AddRectFilled(digitBottomMins[i], digitBottomMaxs[i], IM_COL32(0, 0, 255, 75));
+                window->DrawList->AddRectFilled(digitBottomMins[i], digitBottomMaxs[i], IM_COL32(255, 135, 52, 45));
                 if (leftClick) {
                     pressDigit = i;
                     pressDir = -1;
