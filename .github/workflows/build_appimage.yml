@@ -1,0 +1,83 @@
+name: Build SDRPP-FULL AppImage
+
+on:
+  workflow_dispatch:
+    workflow_call:
+        inputs:
+            runner:
+                required: true
+                type: string
+            arch:
+                required: true
+                type: string
+            artifact:
+                required: true
+                type: string
+            version_full:
+                required: true
+                type: string
+
+env:
+    FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+    build:
+        timeout-minutes: 45
+        runs-on: ${{ inputs.runner }}
+
+        steps:
+        - uses: actions/checkout@v5
+
+        # make_appimage.sh forces the deps build dir to deps/build-appimage/
+        # (no -Release suffix — its DEPS_PRESET=appimage, DEPS_BUILD_DIR
+        # override skips the usual _config suffix autobuild.cmake adds), so
+        # that's the destdir path we cache.
+        - name: Cache deps
+          uses: ./.github/actions/deps-cache
+          with:
+              destdir-path: deps/build-appimage/destdir
+              key-suffix: appimage-${{ inputs.arch }}
+
+        - name: Build Docker Image
+          run: docker build -f $GITHUB_WORKSPACE/docker_builds/appimage/Dockerfile $GITHUB_WORKSPACE/docker_builds/appimage --tag sdrpp_appimage_build
+
+        - name: Run Container
+          run: |
+            docker run --name build \
+              -v $GITHUB_WORKSPACE:/root/SDRPlusPlus \
+              --env VERSION_FULL="${{ inputs.version_full }}" \
+              --env GITHUB_ACTIONS \
+              --env GITHUB_REF_TYPE \
+              sdrpp_appimage_build /root/make_appimage.sh
+
+        # The container writes into the bind-mounted source tree as root,
+        # so anything it produces (newly downloaded tarballs under
+        # deps/.pkg_cache/, freshly built artifacts under
+        # deps/build-appimage/destdir/) is owned by root on the runner
+        # host. The actions/cache post-step runs as the runner user and
+        # can't read root-owned files; restore ownership so the cache save
+        # at job end works for both cached paths.
+        - name: Restore deps cache file ownership
+          if: always()
+          run: |
+            sudo chown -R $(id -u):$(id -g) deps/.pkg_cache 2>/dev/null || true
+            sudo chown -R $(id -u):$(id -g) deps/build-appimage/destdir 2>/dev/null || true
+
+        # The source file includes the architecture; the artifact name comes
+        # from the caller and uses the clean public version.
+        - name: Recover AppImage
+          working-directory: ${{ runner.workspace }}
+          run: |
+            VER="${{ inputs.version_full }}"
+            VER="${VER%%+*}"
+            docker cp "build:/root/SDRPP-FULL-v${VER}-${{ inputs.arch }}.AppImage" "./${{ inputs.artifact }}.AppImage"
+
+        - name: Save AppImage
+          uses: actions/upload-artifact@v6
+          with:
+              name: ${{ inputs.artifact }}
+              path: ${{ runner.workspace }}/${{ inputs.artifact }}.AppImage
+
+        - name: Remove the temporary build container
+          if: always()
+          run: docker rm -f build >/dev/null 2>&1 || true

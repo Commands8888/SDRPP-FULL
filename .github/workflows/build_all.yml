@@ -1,0 +1,324 @@
+name: Build SDRPP-FULL Linux
+
+on:
+    # The smaller Linux workflow handles every main push; this matrix
+    # validates pull requests and publishes version tags.
+    push:
+        tags:
+        - 'v[0-9]*.[0-9]*.[0-9]*'
+    pull_request:
+        branches: [main]
+    workflow_dispatch:
+
+# Linux build jobs only need read access. The tagged-release job gets
+# contents: write separately for publishing artifacts.
+permissions:
+  contents: read
+  actions: read      # Standard workflow permission
+
+env:
+    FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+    prepare:
+        # Version read, AppImage change-detection, and tag validation in one job:
+        # they all just need a single full-history checkout and none warrant
+        # their own runner.
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.read.outputs.version }}
+            version_full: ${{ steps.read.outputs.version_full }}
+            appimage: ${{ steps.filter.outputs.appimage }}
+        steps:
+        - uses: actions/checkout@v5
+          with:
+            fetch-depth: 0
+
+        - name: Read version
+          id: read
+          run: |
+            eval "$(scripts/get_version.sh "$GITHUB_WORKSPACE")"
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
+            echo "version_full=$VERSION_FULL" >> $GITHUB_OUTPUT
+
+        # On PRs, AppImage builds are gated on whether AppImage-relevant files changed
+        # (saves ~30 min of CI on the average PR). On tag/dispatch, always build.
+        - id: filter
+          run: |
+            if [ "${{ github.event_name }}" != "pull_request" ]; then
+              echo "appimage=true" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+            BASE="${{ github.event.pull_request.base.sha }}"
+            # AppImage packaging depends on:
+            #   - the appimage build scripts and reusable workflow
+            #   - the orchestrator workflow (matrix changes)
+            #   - the desktop file (referenced by linuxdeploy)
+            #   - the root and core CMakeLists (install paths, INSTALL_PREFIX define)
+            #   - CMakePresets.json (the ci-appimage configure preset)
+            #   - sdrpp_module.cmake (plugin install destination)
+            #   - core.cpp (resource/module path resolution + APPDIR override)
+            #   - command_args.cpp (config root directory selection)
+            #   - core curl/HTTP wrappers and curl-using modules
+            #   - the icon resource (referenced by the desktop file)
+            if git diff --name-only "$BASE...HEAD" | \
+              grep -qE '^(docker_builds/appimage/|deps/|\.github/workflows/build_appimage\.yml|\.github/workflows/build_all\.yml|sdrpp-full\.desktop|CMakeLists\.txt|CMakePresets\.json|core/CMakeLists\.txt|sdrpp_module\.cmake|cmake/sdrpp_collect_required_deps\.cmake|cmake/sdrpp_dep_list_helpers\.cmake|cmake/sdrpp_find_dep\.cmake|core/src/core\.cpp|core/src/command_args\.cpp|core/src/utils/curl_init\.(cpp|h)|core/src/utils/proto/curl_http\.(cpp|h)|misc_modules/spots/|root/res/icons/)'; then
+              echo "appimage=true" >> $GITHUB_OUTPUT
+            else
+              echo "appimage=false" >> $GITHUB_OUTPUT
+            fi
+
+        # On tag pushes, verify the tag matches the version in version.h before
+        # starting expensive platform builds; fails the job (and everything
+        # depending on it) rather than being a separate no-op job on non-tag runs.
+        - name: Check tag vs version.h
+          if: github.ref_type == 'tag'
+          env:
+            TAG: ${{ github.ref_name }}
+            HEADER_VER: ${{ steps.read.outputs.version }}
+          run: |
+            EXPECTED="v${HEADER_VER}"
+            if [ "$TAG" != "$EXPECTED" ]; then
+              echo "ERROR: tag '${TAG}' does not match version.h ('${EXPECTED}')"
+              exit 1
+            fi
+            echo "Tag ${TAG} matches version.h — OK"
+
+    build_linux:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - base_image: debian:bullseye
+                      runner: ubuntu-latest
+                      artifact: Debian-Bullseye-amd64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: debian:bullseye
+                      runner: ubuntu-24.04-arm
+                      artifact: Debian-Bullseye-aarch64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: debian:bookworm
+                      runner: ubuntu-latest
+                      artifact: Debian-Bookworm-amd64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: debian:bookworm
+                      runner: ubuntu-24.04-arm
+                      artifact: Debian-Bookworm-aarch64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: debian:trixie
+                      runner: ubuntu-latest
+                      artifact: Debian-Trixie-amd64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    - base_image: debian:trixie
+                      runner: ubuntu-24.04-arm
+                      artifact: Debian-Trixie-aarch64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    # Sid's tpm-udev can otherwise pull full systemd, whose
+                    # systemd-tpm dependency creates a dpkg configure cycle.
+                    - base_image: debian:sid
+                      runner: ubuntu-latest
+                      artifact: Debian-Sid-amd64
+                      volk_package: libvolk-dev
+                      extra_apt: ca-certificates systemd-standalone-sysusers
+                      curl_source: system
+                    - base_image: debian:sid
+                      runner: ubuntu-24.04-arm
+                      artifact: Debian-Sid-aarch64
+                      volk_package: libvolk-dev
+                      extra_apt: ca-certificates systemd-standalone-sysusers
+                      curl_source: system
+                    - base_image: ubuntu:focal
+                      runner: ubuntu-latest
+                      artifact: Ubuntu-Focal-Fossa-amd64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: ubuntu:focal
+                      runner: ubuntu-24.04-arm
+                      artifact: Ubuntu-Focal-Fossa-aarch64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: ubuntu:jammy
+                      runner: ubuntu-latest
+                      artifact: ubuntu-Jammy-Jellyfish-amd64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: ubuntu:jammy
+                      runner: ubuntu-24.04-arm
+                      artifact: ubuntu-Jammy-Jellyfish-aarch64
+                      volk_package: libvolk2-dev
+                      extra_apt: ''
+                      curl_source: bundled
+                    - base_image: ubuntu:noble
+                      runner: ubuntu-latest
+                      artifact: Ubuntu-Noble-Numbat-amd64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    - base_image: ubuntu:noble
+                      runner: ubuntu-24.04-arm
+                      artifact: Ubuntu-Noble-Numbat-aarch64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    - base_image: ubuntu:resolute
+                      runner: ubuntu-latest
+                      artifact: Ubuntu-Resolute-Raccoon-amd64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    - base_image: ubuntu:resolute
+                      runner: ubuntu-24.04-arm
+                      artifact: Ubuntu-Resolute-Raccoon-aarch64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    - base_image: ubuntu:stonking
+                      runner: ubuntu-latest
+                      artifact: Ubuntu-Stonking-Stingray-amd64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+                    - base_image: ubuntu:stonking
+                      runner: ubuntu-24.04-arm
+                      artifact: Ubuntu-Stonking-Stingray-aarch64
+                      volk_package: libvolk-dev
+                      extra_apt: ''
+                      curl_source: system
+        needs: [prepare]
+        uses: ./.github/workflows/build_linux.yml
+        with:
+            base_image: ${{ matrix.base_image }}
+            runner: ${{ matrix.runner }}
+            artifact: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-${{ matrix.artifact }}
+            volk_package: ${{ matrix.volk_package }}
+            extra_apt: ${{ matrix.extra_apt }}
+            curl_source: ${{ matrix.curl_source }}
+            version_full: ${{ needs.prepare.outputs.version_full }}
+            # Each Linux .deb includes DSD and oldDSD; libitpp is installed by
+            # the reusable Linux build on the selected distribution.
+            build_dsd: true
+
+    build_appimage:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - runner: ubuntu-latest
+                      arch: x86_64
+                      artifact_suffix: Linux-x86_64
+                    - runner: ubuntu-24.04-arm
+                      arch: aarch64
+                      artifact_suffix: Linux-aarch64
+        needs: [prepare]
+        if: needs.prepare.outputs.appimage == 'true'
+        uses: ./.github/workflows/build_appimage.yml
+        with:
+            runner: ${{ matrix.runner }}
+            arch: ${{ matrix.arch }}
+            artifact: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-${{ matrix.artifact_suffix }}
+            version_full: ${{ needs.prepare.outputs.version_full }}
+
+    create_full_archive:
+        needs: [prepare, build_linux, build_appimage]
+        # build_appimage may be skipped on PRs that don't touch AppImage files.
+        if: |
+          always() &&
+          needs.prepare.result == 'success' &&
+          needs.build_linux.result == 'success' &&
+          (needs.build_appimage.result == 'success' || needs.build_appimage.result == 'skipped')
+        runs-on: ubuntu-latest
+
+        steps:
+        # A default depth-1 checkout is enough: this job only runs `git archive
+        # HEAD`, which needs the working tree, not full history.
+        - uses: actions/checkout@v5
+
+        # Every build job names its output file after its own artifact name
+        # (SDRPP-FULL-v${VER}-<suffix>.<ext>), so merging them by pattern needs
+        # no per-artifact rename table here — new matrix entries just flow
+        # through. AppImages are optional on PRs and skipped unless relevant
+        # paths changed.
+        - name: Download All Builds
+          uses: actions/download-artifact@v7
+          with:
+            path: sdrpp_all
+            pattern: SDRPP-FULL-v*
+            merge-multiple: true
+
+        - name: Add source archive
+          env:
+            VER: ${{ needs.prepare.outputs.version }}
+          run: git archive --format=tar.gz --prefix=SDRPP-FULL-v${VER}/ HEAD -o sdrpp_all/SDRPP-FULL-v${VER}-source.tar.gz
+
+        - uses: actions/upload-artifact@v6
+          with:
+            name: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-all
+            path: sdrpp_all/
+
+    create_release:
+        needs: [prepare, create_full_archive]
+        runs-on: ubuntu-latest
+        permissions:
+          contents: write
+        if: github.ref_type == 'tag'
+
+        steps:
+        - uses: actions/checkout@v5
+
+        # Only the merged -all bundle is needed here; pulling it by name (into a
+        # dir of the same name) avoids re-downloading all ~25 per-platform
+        # Linux artifacts that create_full_archive already merged into it.
+        - name: Download All Builds
+          uses: actions/download-artifact@v7
+          with:
+            name: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-all
+            path: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-all
+
+        - name: Publish the single stable Linux release
+          env:
+            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            VER: ${{ needs.prepare.outputs.version }}
+          run: bash scripts/publish_linux_release.sh "SDRPP-FULL-v${VER}-all" "$VER"
+
+    check_spelling:
+        runs-on: ubuntu-latest
+
+        steps:
+        - uses: actions/checkout@v5
+
+        - name: Install codespell
+          run: pip install --user codespell
+        
+        # Advisory only: codespell has no ignore-words-list tuned for this repo
+        # (RF/SDR jargon, vendor names, etc. read as typos), so its output is
+        # noisy enough that gating CI on it would block unrelated PRs. Read
+        # the job's log for hits rather than relying on its (always-green)
+        # conclusion.
+        - name: Running codespell
+          run: cd $GITHUB_WORKSPACE && codespell -q 2 || true
+
+    check_formatting:
+        runs-on: ubuntu-latest
+
+        steps:
+        - uses: actions/checkout@v5
+        
+        # Advisory only: formatting diffs should be visible in CI logs,
+        # but should not block packaging/release jobs.
+        - name: Run clang-format check
+          run: cd $GITHUB_WORKSPACE && chmod +x ./clang_format.sh && ./clang_format.sh --check || true

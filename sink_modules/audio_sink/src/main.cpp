@@ -1,0 +1,376 @@
+#include <imgui.h>
+#include <module.h>
+#include <gui/gui.h>
+#include <signal_path/signal_path.h>
+#include <signal_path/sink.h>
+#include <dsp/sink/audio_buffer.h>
+#include <dsp/sink/null_sink.h>
+#include <utils/flog.h>
+#include <RtAudio.h>
+#include <config.h>
+#include <core.h>
+#include <memory>
+
+#define CONCAT(a, b) ((std::string(a) + b).c_str())
+
+SDRPP_MOD_INFO{
+    /* Name:            */ "audio_sink",
+    /* Description:     */ "Audio sink module for SDR++",
+    /* Author:          */ "Ryzerth",
+    /* Version:         */ 0, 1, 0,
+    /* Max instances    */ 1
+};
+
+ConfigManager config;
+
+class AudioSink : SinkManager::Sink {
+public:
+    AudioSink(SinkManager::Stream* stream, std::string streamName) {
+        _stream = stream;
+        _streamName = streamName;
+        audioBuffer.init(_stream->sinkOut);
+
+#if RTAUDIO_VERSION_MAJOR >= 6
+        audio.setErrorCallback(&errorCallback);
+#endif
+
+        bool created = false;
+        std::string device = "";
+        config.acquire();
+        if (!config.conf.contains(_streamName)) {
+            created = true;
+            config.conf[_streamName]["device"] = "";
+            config.conf[_streamName]["devices"] = json({});
+        }
+        device = config.conf[_streamName]["device"];
+        config.release(created);
+
+        RtAudio::DeviceInfo info;
+#if RTAUDIO_VERSION_MAJOR >= 6
+        for (int i : audio.getDeviceIds()) {
+#else
+        int count = audio.getDeviceCount();
+        for (int i = 0; i < count; i++) {
+#endif
+            try {
+                info = audio.getDeviceInfo(i);
+#if !defined(RTAUDIO_VERSION_MAJOR) || RTAUDIO_VERSION_MAJOR < 6
+                if (!info.probed) { continue; }
+#endif
+                if (info.outputChannels == 0) { continue; }
+                if (info.isDefaultOutput) { defaultDevId = devList.size(); }
+                devList.push_back(info);
+                deviceIds.push_back(i);
+                txtDevList += info.name;
+                txtDevList += '\0';
+            }
+            catch (const std::exception& e) {
+                flog::error("AudioSinkModule Error getting audio device ({}) info: {}", i, e.what());
+            }
+        }
+        // On a machine with no audio output devices, keep a valid sample rate
+        // so the upstream resampler has a target. The pipeline is kept draining
+        // by the null sink (see doStart) so the spectrum still works.
+        if (devList.empty()) {
+            _stream->setSampleRate(sampleRate);
+        }
+
+        selectByName(device);
+    }
+
+    ~AudioSink() {
+        stop();
+    }
+
+    void start() {
+        if (running) { return; }
+        running = doStart();
+    }
+
+    void stop() {
+        if (!running) { return; }
+        doStop();
+        running = false;
+    }
+
+    void selectFirst() {
+        if (devList.empty()) { return; }
+        selectById(defaultDevId);
+    }
+
+    void selectByName(std::string name) {
+        for (int i = 0; i < devList.size(); i++) {
+            if (devList[i].name == name) {
+                selectById(i);
+                return;
+            }
+        }
+        selectFirst();
+    }
+
+    void selectById(int id) {
+        if (id < 0 || id >= (int)devList.size()) { return; }
+        bool restart = running;
+        if (restart) { doStop(); }
+        devId = id;
+
+        bool created = false;
+        config.acquire();
+        if (!config.conf[_streamName]["devices"].contains(devList[id].name)) {
+            created = true;
+            config.conf[_streamName]["devices"][devList[id].name] = devList[id].preferredSampleRate;
+        }
+        sampleRate = config.conf[_streamName]["devices"][devList[id].name];
+        config.release(created);
+
+        sampleRates = devList[id].sampleRates;
+        sampleRatesTxt = "";
+        char buf[256];
+        bool found = false;
+        unsigned int defaultId = 0;
+        unsigned int defaultSr = devList[id].preferredSampleRate;
+        for (int i = 0; i < sampleRates.size(); i++) {
+            if (sampleRates[i] == sampleRate) {
+                found = true;
+                srId = i;
+            }
+            if (sampleRates[i] == defaultSr) {
+                defaultId = i;
+            }
+            sprintf(buf, "%d", sampleRates[i]);
+            sampleRatesTxt += buf;
+            sampleRatesTxt += '\0';
+        }
+        if (!found) {
+            sampleRate = defaultSr;
+            srId = defaultId;
+        }
+
+        _stream->setSampleRate(sampleRate);
+
+        if (restart) { doStart(); }
+    }
+
+    void menuHandler() {
+        float menuWidth = ImGui::GetContentRegionAvail().x;
+
+        if (devList.empty()) {
+            ImGui::TextUnformatted("No audio output devices");
+            return;
+        }
+
+        ImGui::SetNextItemWidth(menuWidth);
+        if (ImGui::Combo(("##_audio_sink_dev_" + _streamName).c_str(), &devId, txtDevList.c_str())) {
+            selectById(devId);
+            config.acquire();
+            config.conf[_streamName]["device"] = devList[devId].name;
+            config.release(true);
+        }
+
+        ImGui::SetNextItemWidth(menuWidth);
+        if (ImGui::Combo(("##_audio_sink_sr_" + _streamName).c_str(), &srId, sampleRatesTxt.c_str())) {
+            bool restart = running;
+            if (restart) { doStop(); }
+            sampleRate = sampleRates[srId];
+            _stream->setSampleRate(sampleRate);
+            if (restart) { doStart(); }
+            config.acquire();
+            config.conf[_streamName]["devices"][devList[devId].name] = sampleRate;
+            config.release(true);
+        }
+    }
+
+#if RTAUDIO_VERSION_MAJOR >= 6
+    static void errorCallback(RtAudioErrorType type, const std::string& errorText) {
+        switch (type) {
+        case RtAudioErrorType::RTAUDIO_NO_ERROR:
+            return;
+        case RtAudioErrorType::RTAUDIO_WARNING:
+        case RtAudioErrorType::RTAUDIO_NO_DEVICES_FOUND:
+        case RtAudioErrorType::RTAUDIO_DEVICE_DISCONNECT:
+            flog::warn("AudioSinkModule Warning: {} ({})", errorText, (int)type);
+            break;
+        default:
+            // This may run on a native audio thread. Propagating an exception
+            // out of that callback terminates the process. Open/start failures
+            // are checked on the caller thread and fall back to a null drain.
+            flog::error("AudioSinkModule Error: {} ({})", errorText, (int)type);
+            break;
+        }
+    }
+#endif
+
+private:
+    // Drain the audio stream into a null sink so the shared upstream splitter
+    // (which also feeds the FFT) keeps flowing when no real device is running.
+    // Constructed lazily: on a machine with an active output device this is
+    // never allocated. init() must run exactly once, before start().
+    void startNullDrain() {
+        if (!nullSink) {
+            nullSink = std::make_unique<dsp::sink::Null<dsp::stereo_t>>();
+            nullSink->init(_stream->sinkOut);
+        }
+        nullSink->start();
+        nullMode = true;
+    }
+
+    bool doStart() {
+        // No usable output device: keep the pipeline draining.
+        if (devList.empty() || devId < 0 || devId >= (int)deviceIds.size()) {
+            startNullDrain();
+            return true;
+        }
+
+        RtAudio::StreamParameters parameters;
+        parameters.deviceId = deviceIds[devId];
+        mono = devList[devId].outputChannels == 1;
+        parameters.nChannels = mono ? 1 : 2;
+        unsigned int bufferFrames = sampleRate / 60;
+        RtAudio::StreamOptions opts;
+        opts.flags = RTAUDIO_MINIMIZE_LATENCY;
+        opts.streamName = _streamName;
+        // PulseAudio uses numberOfBuffers to bound its server buffer;
+        // MINIMIZE_LATENCY alone leaves that backend's server defaults active.
+        if (audio.getCurrentApi() == RtAudio::LINUX_PULSE) { opts.numberOfBuffers = 2; }
+
+        try {
+            audio.openStream(&parameters, NULL, RTAUDIO_FLOAT32, sampleRate, &bufferFrames, &callback, this, &opts);
+            if (!audio.isStreamOpen()) { throw std::runtime_error("Audio stream did not open"); }
+            audioBuffer.configure(sampleRate, bufferFrames);
+            audioBuffer.start();
+            audio.startStream();
+            if (!audio.isStreamRunning()) { throw std::runtime_error("Audio stream did not start"); }
+        }
+        catch (const std::exception& e) {
+            flog::error("Could not open audio device {0}", e.what());
+            audioBuffer.stop();
+            // Unwind any partially-opened stream: a failure past openStream()
+            // (starting the native stream or producer) would otherwise leave the device
+            // open, and doStop() skips RtAudio teardown in null mode.
+            try {
+                if (audio.isStreamRunning()) { audio.stopStream(); }
+            }
+            catch (...) {}
+            try {
+                if (audio.isStreamOpen()) { audio.closeStream(); }
+            }
+            catch (...) {}
+            // Fall back to draining the stream so the pipeline (and the
+            // spectrum/waterfall) doesn't stall on the undrained sink output.
+            startNullDrain();
+            return true;
+        }
+
+        nullMode = false;
+        flog::info("RtAudio stream open");
+        return true;
+    }
+
+    void doStop() {
+        if (nullMode) {
+            nullSink->stop();
+            nullMode = false;
+            return;
+        }
+        // Stop the producer first; the device callback remains nonblocking
+        // and returns silence until the native backend has stopped it.
+        audioBuffer.stop();
+        try { if (audio.isStreamRunning()) { audio.stopStream(); } }
+        catch (const std::exception& e) { flog::warn("Audio stop failed: {}", e.what()); }
+        try { if (audio.isStreamOpen()) { audio.closeStream(); } }
+        catch (const std::exception& e) { flog::warn("Audio close failed: {}", e.what()); }
+    }
+
+    static int callback(void* outputBuffer, void* inputBuffer, unsigned int nBufferFrames, double streamTime, RtAudioStreamStatus status, void* userData) {
+        AudioSink* _this = (AudioSink*)userData;
+        if (_this->mono) { _this->audioBuffer.renderMono(static_cast<float*>(outputBuffer), nBufferFrames); }
+        else { _this->audioBuffer.renderStereo(static_cast<dsp::stereo_t*>(outputBuffer), nBufferFrames); }
+        return 0;
+    }
+
+    SinkManager::Stream* _stream;
+    dsp::sink::AudioBuffer audioBuffer;
+    bool mono = false;
+    std::unique_ptr<dsp::sink::Null<dsp::stereo_t>> nullSink;
+    bool nullMode = false;
+
+    std::string _streamName;
+
+    int srId = 0;
+    int devCount;
+    int devId = 0;
+    bool running = false;
+
+    unsigned int defaultDevId = 0;
+
+    std::vector<RtAudio::DeviceInfo> devList;
+    std::vector<unsigned int> deviceIds;
+    std::string txtDevList;
+
+    std::vector<unsigned int> sampleRates;
+    std::string sampleRatesTxt;
+    unsigned int sampleRate = 48000;
+
+
+RtAudio audio;
+};
+
+class AudioSinkModule : public ModuleManager::Instance {
+public:
+    AudioSinkModule(std::string name) {
+        this->name = name;
+        provider.create = create_sink;
+        provider.ctx = this;
+
+        sigpath::sinkManager.registerSinkProvider("Audio", provider);
+    }
+
+    ~AudioSinkModule() {
+        // Unregister sink, this will automatically stop and delete all instances of the audio sink
+        sigpath::sinkManager.unregisterSinkProvider("Audio");
+    }
+
+    void postInit() {}
+
+    void enable() {
+        enabled = true;
+    }
+
+    void disable() {
+        enabled = false;
+    }
+
+    bool isEnabled() {
+        return enabled;
+    }
+
+private:
+    static SinkManager::Sink* create_sink(SinkManager::Stream* stream, std::string streamName, void* ctx) {
+        return (SinkManager::Sink*)(new AudioSink(stream, streamName));
+    }
+
+    std::string name;
+    bool enabled = true;
+    SinkManager::SinkProvider provider;
+};
+
+MOD_EXPORT void _INIT_() {
+    json def = json({});
+    config.setPath(core::args["root"].s() + "/audio_sink_config.json");
+    config.load(def);
+    config.enableAutoSave();
+}
+
+MOD_EXPORT void* _CREATE_INSTANCE_(std::string name) {
+    AudioSinkModule* instance = new AudioSinkModule(name);
+    return instance;
+}
+
+MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
+    delete (AudioSinkModule*)instance;
+}
+
+MOD_EXPORT void _END_() {
+    config.disableAutoSave();
+    config.save();
+}

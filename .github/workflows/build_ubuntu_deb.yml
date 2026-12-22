@@ -1,0 +1,119 @@
+name: Build SDRPP-FULL Linux packages
+
+# Lightweight Linux release path for SDRPP-FULL .deb and AppImage downloads.
+#
+# Calls the same reusable builders as Build Binaries. On every main update,
+# upload the Linux builds to João's existing stable release; manual runs keep artifacts.
+
+on:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+    actions: read
+
+env:
+    FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+concurrency:
+    group: sdrpp-full-linux-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    prepare:
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.read.outputs.version }}
+            version_full: ${{ steps.read.outputs.version_full }}
+        steps:
+        - uses: actions/checkout@v5
+          with:
+            # Full history: get_version.sh derives the version from git describe.
+            fetch-depth: 0
+
+        - name: Read version
+          id: read
+          run: |
+            eval "$(scripts/get_version.sh "$GITHUB_WORKSPACE")"
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
+            echo "version_full=$VERSION_FULL" >> $GITHUB_OUTPUT
+
+    build_deb:
+        needs: [prepare]
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - base_image: debian:bookworm
+                      suffix: debian-bookworm-amd64
+                      filename_suffix: -Debian-Bookworm-amd64
+                      volk_package: libvolk2-dev
+                      curl_source: bundled
+                    - base_image: debian:trixie
+                      suffix: debian-trixie-amd64
+                      filename_suffix: -Debian-Trixie-amd64
+                      volk_package: libvolk-dev
+                      curl_source: system
+                    - base_image: ubuntu:jammy
+                      suffix: ubuntu-jammy-amd64
+                      filename_suffix: -ubuntu-Jammy-Jellyfish-amd64
+                      volk_package: libvolk2-dev
+                      curl_source: bundled
+                    - base_image: ubuntu:noble
+                      suffix: ubuntu-noble-amd64
+                      filename_suffix: -Ubuntu-Noble-Numbat-amd64
+                      volk_package: libvolk-dev
+                      curl_source: system
+                    - base_image: ubuntu:resolute
+                      suffix: ubuntu-resolute-amd64
+                      filename_suffix: -Ubuntu-Resolute-Raccoon-amd64
+                      volk_package: libvolk-dev
+                      curl_source: system
+                    - base_image: ubuntu:stonking
+                      suffix: ubuntu-stonking-amd64
+                      filename_suffix: -Ubuntu-Stonking-Stingray-amd64
+                      volk_package: libvolk-dev
+                      curl_source: system
+        uses: ./.github/workflows/build_linux.yml
+        with:
+            base_image: ${{ matrix.base_image }}
+            runner: ubuntu-latest
+            artifact: SDRPP-FULL-v${{ needs.prepare.outputs.version }}${{ matrix.filename_suffix }}
+            volk_package: ${{ matrix.volk_package }}
+            extra_apt: ''
+            curl_source: ${{ matrix.curl_source }}
+            version_full: ${{ needs.prepare.outputs.version_full }}
+            build_dsd: true
+
+    # Portable option with an isolated config directory.
+    build_appimage:
+        needs: [prepare]
+        uses: ./.github/workflows/build_appimage.yml
+        with:
+            runner: ubuntu-latest
+            arch: x86_64
+            artifact: SDRPP-FULL-v${{ needs.prepare.outputs.version }}-Linux-x86_64
+            version_full: ${{ needs.prepare.outputs.version_full }}
+
+    publish_release:
+        needs: [prepare, build_deb, build_appimage]
+        if: github.event_name == 'push'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            actions: read
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/download-artifact@v7
+              with:
+                  path: packages
+                  pattern: SDRPP-FULL-v${{ needs.prepare.outputs.version }}*
+                  merge-multiple: true
+
+            - name: Publish the single stable Linux release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  VER: ${{ needs.prepare.outputs.version }}
+              run: bash scripts/publish_linux_release.sh packages "$VER"

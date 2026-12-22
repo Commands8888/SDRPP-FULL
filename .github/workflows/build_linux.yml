@@ -1,0 +1,113 @@
+name: Build Linux
+
+on:
+  workflow_dispatch:
+    workflow_call:
+        inputs:
+            base_image:
+                required: true
+                type: string
+            runner:
+                required: true
+                type: string
+            artifact:
+                required: true
+                type: string
+            volk_package:
+                required: false
+                type: string
+                default: 'libvolk2-dev'
+            extra_apt:
+                required: false
+                type: string
+                default: ''
+            curl_source:
+                required: false
+                type: string
+                default: 'system'
+            version_full:
+                required: true
+                type: string
+            build_dsd:
+                required: false
+                type: boolean
+                default: false
+
+env:
+    FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+    build:
+        timeout-minutes: 45
+        # Noble's host-side race test needs the same runtime SONAMEs as its
+        # container (Volk 3.1, FLAC 12); ubuntu-latest may use newer ABIs.
+        runs-on: ${{ inputs.base_image == 'ubuntu:noble' && inputs.runner == 'ubuntu-latest' && 'ubuntu-24.04' || inputs.runner }}
+
+        steps:
+        - uses: actions/checkout@v5
+
+        # The .pkg_cache lives inside the source tree, which the docker run
+        # below bind-mounts into the container, so the container reads/writes
+        # through to the same path. No destdir cache here — deps are rebuilt
+        # fresh inside each Docker image.
+        - name: Cache deps
+          uses: ./.github/actions/deps-cache
+
+        - name: Create Docker Image
+          run: docker build --build-arg BASE_IMAGE=${{ inputs.base_image }} -f $GITHUB_WORKSPACE/docker_builds/Dockerfile $GITHUB_WORKSPACE/docker_builds --tag sdrpp_build
+
+        - name: Run Container
+          run: |
+            docker run --name build \
+              -v $GITHUB_WORKSPACE:/root/SDRPlusPlus \
+              --env VOLK_PACKAGE="${{ inputs.volk_package }}" \
+              --env EXTRA_APT="${{ inputs.extra_apt }}" \
+              --env CURL_SOURCE="${{ inputs.curl_source }}" \
+              --env VERSION_FULL="${{ inputs.version_full }}" \
+              --env BUILD_DSD="${{ inputs.build_dsd }}" \
+              --env RUN_DSD_TESTS="${{ inputs.build_dsd && inputs.base_image == 'ubuntu:noble' }}" \
+              --env GITHUB_ACTIONS \
+              --env GITHUB_REF_TYPE \
+              sdrpp_build /root/do_build.sh
+
+        - name: Test concurrent DSD status on the runner
+          if: inputs.build_dsd && inputs.base_image == 'ubuntu:noble'
+          # Clang TSan runs directly on the ephemeral runner, where its runtime
+          # can arrange shadow memory without Docker's personality restriction.
+          run: |
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-rt-dev libitpp-dev libvolk-dev libglfw3-dev libfftw3-dev libzstd-dev libflac-dev libopus-dev
+            CXX=clang++ bash scripts/test_dsd_modes.sh build status
+            CXX=clang++ bash scripts/test_runtime_audit.sh build status
+            CXX=clang++ bash scripts/test_noise_reduction.sh build status
+            CXX=clang++ bash scripts/test_audio_flow.sh build status
+
+        # The container writes into the bind-mounted source tree as root,
+        # so the resulting files (including newly downloaded tarballs in
+        # deps/.pkg_cache/) are owned by root on the runner host. The
+        # actions/cache post-step runs as the runner user and can't read
+        # them; restore ownership so the cache save at job end works.
+        - name: Restore deps cache file ownership
+          if: always()
+          run: sudo chown -R $(id -u):$(id -g) deps/.pkg_cache 2>/dev/null || true
+
+        # Renamed to the artifact name here (rather than in create_full_archive)
+        # so the file inside the artifact already has its final published name.
+        - name: Recover Deb Archive
+          working-directory: ${{ runner.workspace }}
+          run: docker cp build:/root/SDRPlusPlus/sdrpp_full_pkg.deb ./${{ inputs.artifact }}.deb
+
+        - name: Verify bandplans in Debian package
+          run: |
+            dpkg-deb --contents "${{ runner.workspace }}/${{ inputs.artifact }}.deb" > "${RUNNER_TEMP}/sdrpp-package-files.txt"
+            grep -qE '/share/sdrpp-full/bandplans/[^/]+\.json$' "${RUNNER_TEMP}/sdrpp-package-files.txt"
+
+        - name: Save Deb Archive
+          uses: actions/upload-artifact@v6
+          with:
+              name: ${{ inputs.artifact }}
+              path: ${{ runner.workspace }}/${{ inputs.artifact }}.deb
+
+        - name: Remove the temporary build container
+          if: always()
+          run: docker rm -f build >/dev/null 2>&1 || true

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Terminal=false
+Exec=@CMAKE_INSTALL_PREFIX@/bin/sdrpp-full
+Name=SDRPP-FULL
+GenericName=SDR Receiver
+Comment=Software defined radio receiver
+Icon=@CMAKE_INSTALL_PREFIX@/share/sdrpp-full/icons/sdrpp.png
+Categories=AudioVideo;Audio;HamRadio;
+Keywords=SDR;radio;receiver;
+StartupWMClass=sdrpp-full
+StartupNotify=true
