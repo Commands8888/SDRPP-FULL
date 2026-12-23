@@ -23,6 +23,11 @@
 #endif
 #include <imgui/imgui_internal.h>
 
+namespace {
+    constexpr int kFirstFrequencyDigit = 2;
+    constexpr uint64_t kMaximumFrequencyHz = 9999999999ULL;
+}
+
 bool isInArea(ImVec2 val, ImVec2 min, ImVec2 max) {
     return val.x >= min.x && val.x < max.x && val.y >= min.y && val.y < max.y;
 }
@@ -118,9 +123,25 @@ void FrequencySelect::onPosChange() {
 }
 
 void FrequencySelect::incrementDigit(int i) {
-    if (i < 0) {
+    if (i < firstDigit || i >= 12) {
         return;
     }
+
+    // Check the value before changing any digit so carrying cannot wrap
+    // the ten-digit display from 9,999,999,999 back to zero.
+    uint64_t current = 0;
+    for (int j = firstDigit; j < 12; j++) {
+        current = (current * 10) + (uint64_t)digits[j];
+    }
+
+    uint64_t step = 1;
+    for (int j = i + 1; j < 12; j++) {
+        step *= 10;
+    }
+    if (current > kMaximumFrequencyHz - step) {
+        return;
+    }
+
     if (digits[i] < 9) {
         digits[i]++;
     }
@@ -132,18 +153,18 @@ void FrequencySelect::incrementDigit(int i) {
 }
 
 void FrequencySelect::decrementDigit(int i) {
-    if (i < 0) {
+    if (i < firstDigit || i >= 12) {
         return;
     }
     if (digits[i] > 0) {
         digits[i]--;
     }
     else {
-        if (i == 0) { return; }
+        if (i == firstDigit) { return; }
 
-        // Check if there are non zero digits afterwards
+        // Check whether a more significant visible digit is non-zero.
         bool otherNoneZero = false;
-        for (int j = i - 1; j >= 0; j--) {
+        for (int j = i - 1; j >= firstDigit; j--) {
             if (digits[j] > 0) {
                 otherNoneZero = true;
                 break;
@@ -200,28 +221,11 @@ void FrequencySelect::draw() {
     widgetPos.x = roundf(widgetPos.x) + style::dp(4.0f);
     widgetPos.y = roundf(window->Pos.y + cursorPos.y - ((digitSz.y / 2.0f) - ceilf(15 * style::uiScale) - 5));
 
-    // Recompute the first visible digit only when maxFreq or limitFreq changes
-    bool firstDigitChanged = false;
-    if (maxFreq != lastMaxFreq || limitFreq != lastLimitFreq) {
-        lastMaxFreq = maxFreq;
-        lastLimitFreq = limitFreq;
-        int newFirstDigit = 0;
-        if (limitFreq && maxFreq > 0) {
-            uint64_t mf = maxFreq;
-            int numDigits = 0;
-            while (mf > 0) { mf /= 10; numDigits++; }
-            newFirstDigit = 12 - numDigits;
-            if (newFirstDigit < 0) { newFirstDigit = 0; }
-        }
-        firstDigitChanged = (newFirstDigit != firstDigit);
-        firstDigit = newFirstDigit;
-        // Zero out hidden leading digits
-        for (int i = 0; i < firstDigit; i++)
-            digits[i] = 0;
-    }
+    // The readout always uses ten digits (one + three groups of three).
+    firstDigit = kFirstFrequencyDigit;
 
     uint64_t currentScaleEpoch = style::scaleEpoch();
-    if (widgetPos.x != lastWidgetPos.x || widgetPos.y != lastWidgetPos.y || firstDigitChanged || currentScaleEpoch != lastScaleEpoch) {
+    if (widgetPos.x != lastWidgetPos.x || widgetPos.y != lastWidgetPos.y || currentScaleEpoch != lastScaleEpoch) {
         lastWidgetPos = widgetPos;
         lastScaleEpoch = currentScaleEpoch;
         onPosChange();
@@ -260,7 +264,7 @@ void FrequencySelect::draw() {
 
         if ((i + 1) % 3 == 0 && i < 11) {
             const float dotX = widgetPos.x + (pos * digitWidth) + commaOffset + (commaWidth * 0.5f);
-            const float dotY = widgetPos.y + (digitHeight * 0.72f);
+            const float dotY = widgetPos.y + (digitHeight * 0.88f);
             ImU32 dotColor = zeros ? IM_COL32(255, 174, 73, 95) : IM_COL32(255, 185, 88, 235);
             window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
             commaOffset += commaWidth;
@@ -415,18 +419,10 @@ void FrequencySelect::draw() {
     if (!hovered) { wheelAccum = 0.0f; }
 
     uint64_t freq = 0;
-    for (int i = 0; i < 12; i++) {
-        freq += digits[i] * pow(10, 11 - i);
+    for (int i = firstDigit; i < 12; i++) {
+        freq = (freq * 10) + (uint64_t)digits[i];
     }
-
-    uint64_t orig = freq;
-    freq = std::clamp<uint64_t>(freq, minFreq, maxFreq);
-    if (freq != orig && limitFreq) {
-        setFrequency(freq);
-    }
-    else {
-        frequency = orig;
-    }
+    frequency = std::min(freq, kMaximumFrequencyHz);
 
     ImGui::PopFont();
 
@@ -453,22 +449,15 @@ static int digitCount(uint64_t value) {
     return count;
 }
 
-static int keypadIntegerDigitLimit(bool limitFreq, uint64_t maxFreq) {
-    if (!limitFreq) { return 6; } // dialog entry is MHz, capped at 999999 MHz
-    uint64_t maxMHz = maxFreq / 1000000;
-    return std::min(6, digitCount(maxMHz));
+// Keypad input is expressed in MHz; four integer digits cover the full
+// ten-digit readout range (up to 9,999.999999 MHz).
+static int keypadIntegerDigitLimit() {
+    return digitCount(kMaximumFrequencyHz / 1000000);
 }
 
-static uint64_t clampKeypadHz(double hz, bool limitFreq, uint64_t minFreq, uint64_t maxFreq) {
+static uint64_t clampKeypadHz(double hz) {
     if (!std::isfinite(hz) || hz < 0.0) { hz = 0.0; }
-    hz = std::min(hz, 999999999999.0);
-
-    if (limitFreq) {
-        const uint64_t lo = std::min(minFreq, maxFreq);
-        const uint64_t hi = std::max(minFreq, maxFreq);
-        hz = std::clamp(hz, (double)lo, (double)hi);
-    }
-
+    hz = std::min(hz, (double)kMaximumFrequencyHz);
     return (uint64_t)hz;
 }
 
@@ -477,8 +466,7 @@ void FrequencySelect::keypadKey(char key) {
         size_t dot = entry.find('.');
         if (dot == std::string::npos) {
             if (entry == "0") { entry.clear(); }
-            uint64_t activeMax = limitFreq ? std::max(minFreq, maxFreq) : maxFreq;
-            if ((int)entry.size() < keypadIntegerDigitLimit(limitFreq, activeMax)) { entry += key; }
+            if ((int)entry.size() < keypadIntegerDigitLimit()) { entry += key; }
         }
         else if (entry.size() - dot - 1 < 6) { // down to 1 Hz
             entry += key;
@@ -488,7 +476,7 @@ void FrequencySelect::keypadKey(char key) {
         if (entry.empty()) {
             // IC-705 shorthand: [.] first re-enters the current MHz digits, so
             // retuning within the band is just [.] plus the kHz digits.
-            uint64_t currentHz = clampKeypadHz((double)frequency, limitFreq, minFreq, maxFreq);
+            uint64_t currentHz = clampKeypadHz((double)frequency);
             entry = std::to_string(currentHz / 1000000) + '.';
         }
         else if (entry.find('.') == std::string::npos) {
@@ -501,7 +489,7 @@ void FrequencySelect::commitEntry() {
     if (entry.empty()) { return; }
     // The entry is a decimal number in MHz; digits left blank below the last
     // entered one become zeros, same as the IC-705's [ENT].
-    uint64_t hz = clampKeypadHz(round(atof(entry.c_str()) * 1e6), limitFreq, minFreq, maxFreq);
+    uint64_t hz = clampKeypadHz(round(atof(entry.c_str()) * 1e6));
     setFrequency((int64_t)hz);
     frequencyChanged = true;
 }
@@ -647,21 +635,12 @@ void FrequencySelect::drawKeypad() {
 void FrequencySelect::drawKeypadPage(bool& close) {
     ImGuiIO& kio = ImGui::GetIO();
     ImVec2 keySz(style::dp(56.0f), style::dp(42.0f));
-    const bool hasRange = limitFreq;
-    const uint64_t rangeLo = hasRange ? std::min(minFreq, maxFreq) : 0;
-    const uint64_t rangeHi = hasRange ? std::max(minFreq, maxFreq) : 0;
-    const ImVec4 errorCol(1.0f, 0.20f, 0.12f, 1.0f);
     double rawHz = 0.0;
     uint64_t targetHz = 0;
-    bool belowRange = false;
-    bool aboveRange = false;
     if (!entry.empty()) {
-        rawHz = std::min(round(atof(entry.c_str()) * 1e6), 999999999999.0);
-        targetHz = clampKeypadHz(rawHz, limitFreq, minFreq, maxFreq);
-        belowRange = hasRange && rawHz < (double)rangeLo;
-        aboveRange = hasRange && rawHz > (double)rangeHi;
+        rawHz = round(atof(entry.c_str()) * 1e6);
+        targetHz = clampKeypadHz(rawHz);
     }
-    const bool outOfRange = belowRange || aboveRange;
 
     // Entered value in MHz; before any key, the current frequency dimmed.
     ImGui::PushFont(style::bigFont);
@@ -674,9 +653,7 @@ void FrequencySelect::drawKeypadPage(bool& close) {
         ImGui::TextDisabled("%s", cur);
     }
     else {
-        if (outOfRange) { ImGui::PushStyleColor(ImGuiCol_Text, errorCol); }
         ImGui::TextUnformatted(entry.c_str());
-        if (outOfRange) { ImGui::PopStyleColor(); }
     }
     ImGui::PopFont();
 
@@ -684,23 +661,7 @@ void FrequencySelect::drawKeypadPage(bool& close) {
         ImGui::TextDisabled("Enter frequency in MHz");
     }
     else {
-        if (outOfRange) { ImGui::PushStyleColor(ImGuiCol_Text, errorCol); }
-        if (limitFreq && targetHz != (uint64_t)rawHz) {
-            ImGui::Text("= %s Hz -> %s Hz", groupHz((uint64_t)rawHz).c_str(), groupHz(targetHz).c_str());
-        }
-        else {
-            ImGui::Text("= %s Hz", groupHz(targetHz).c_str());
-        }
-        if (outOfRange) { ImGui::PopStyleColor(); }
-        if (belowRange) {
-            ImGui::TextColored(errorCol, "Below source range: minimum is %s Hz", groupHz(rangeLo).c_str());
-        }
-        else if (aboveRange) {
-            ImGui::TextColored(errorCol, "Above source range: maximum is %s Hz", groupHz(rangeHi).c_str());
-        }
-    }
-    if (hasRange) {
-        ImGui::TextDisabled("Range: %s - %s Hz", groupHz(rangeLo).c_str(), groupHz(rangeHi).c_str());
+        ImGui::Text("= %s Hz", groupHz(targetHz).c_str());
     }
     ImGui::Spacing();
 
@@ -953,7 +914,7 @@ void FrequencySelect::selectBand(const bandplan::Band_t& band, const bandplan::B
 }
 
 void FrequencySelect::setFrequency(int64_t freq) {
-    freq = std::max<int64_t>(0, freq);
+    freq = std::clamp<int64_t>(freq, 0, (int64_t)kMaximumFrequencyHz);
     int i = 11;
     for (uint64_t f = freq; i >= 0; i--) {
         digits[i] = f % 10;
