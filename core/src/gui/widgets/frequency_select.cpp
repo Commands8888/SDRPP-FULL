@@ -263,7 +263,7 @@ void FrequencySelect::draw() {
                          litColor, glowColor, unlitColor);
 
         if ((i + 1) % 3 == 0 && i < 11) {
-            const float dotX = widgetPos.x + (pos * digitWidth) + commaOffset + (commaWidth * 0.5f);
+            const float dotX = widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f);
             const float dotY = widgetPos.y + (digitHeight * 0.88f);
             ImU32 dotColor = zeros ? IM_COL32(255, 174, 73, 95) : IM_COL32(255, 185, 88, 235);
             window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
