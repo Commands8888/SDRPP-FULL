@@ -272,7 +272,7 @@ namespace remote {
     }
 
     bool RemoteBrowser::entryConnectable(const RemoteEntry& e) const {
-        if (entryWebOnly(e)) { return false; }
+        if (entryWebOnly(e) || (e.kind == RemoteKind::OpenWebRX && e.hasFlag("audio-only"))) { return false; }
         const auto it = m_tlsSupport.find(e.kind);
         return it != m_tlsSupport.end() && (!e.tlsRequired || it->second);
     }
