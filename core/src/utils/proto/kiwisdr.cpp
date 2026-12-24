@@ -6,10 +6,10 @@
 #include <cstdlib>
 #include <locale>
 #include <sstream>
+#include <iomanip>
 #include <stdexcept>
 
 #include <json.hpp>
-#include <fmt/format.h>
 
 #include "utils/ascii.h"
 #include "utils/flog.h"
@@ -461,7 +461,11 @@ void KiwiSDRClient::handleNarrow(const SndPacket& packet) {
         narrowStepTo = want;
         narrowStepAge = 0;
         const AgcSettings snap = getAgc();
-        trySend(fmt::format("SET agc=0 hang=0 thresh={} slope={} decay={} manGain={}", snap.thresholdDb, snap.slopeDb, snap.decayMs, want));
+        std::ostringstream command;
+        command.imbue(std::locale::classic());
+        command << "SET agc=0 hang=0 thresh=" << snap.thresholdDb
+                << " slope=" << snap.slopeDb << " decay=" << snap.decayMs << " manGain=" << want;
+        trySend(command.str());
         trySend("SET reinit");
     }
     narrowHeld = std::move(cur);
@@ -558,22 +562,26 @@ void KiwiSDRClient::sendTuneCommand(double freq, Modulation mod) {
     const double serverFreq = freq - static_cast<double>(serverFrequencyOffset.load());
     // The server clamps the passband to +-(rate/2 - 1); stay just inside.
     const int halfBand = audioRate() / 2 - 100;
-    std::string command;
+    std::ostringstream command;
+    command.imbue(std::locale::classic());
     switch (mod) {
     case Modulation::TUNE_IQ:
-        command = fmt::format("SET mod=iq low_cut={} high_cut={} freq={:.3f}", -halfBand, halfBand, serverFreq / 1000.0);
+        command << "SET mod=iq low_cut=" << -halfBand << " high_cut=" << halfBand
+                << " freq=" << std::fixed << std::setprecision(3) << (serverFreq / 1000.0);
         break;
     case Modulation::TUNE_REAL:
-        command = fmt::format("SET mod=usb low_cut=0 high_cut=8000 freq={:.3f}", (serverFreq - 3000) / 1000.0);
+        command << "SET mod=usb low_cut=0 high_cut=8000 freq=" << std::fixed << std::setprecision(3)
+                << ((serverFreq - 3000) / 1000.0);
         break;
     case Modulation::TUNE_NARROW:
-        command = fmt::format("SET mod=usb low_cut={:.0f} high_cut={:.0f} freq={:.3f}", KiwiMonoToIq::kLowCutHz,
-                              KiwiMonoToIq::kHighCutHz, (serverFreq - KiwiMonoToIq::kCentreHz) / 1000.0);
+        command << "SET mod=usb low_cut=" << std::fixed << std::setprecision(0) << KiwiMonoToIq::kLowCutHz
+                << " high_cut=" << KiwiMonoToIq::kHighCutHz << " freq=" << std::setprecision(3)
+                << ((serverFreq - KiwiMonoToIq::kCentreHz) / 1000.0);
         break;
     }
     newFreqSinceTune = false;
     tuneSentTicks.store(Clock::now().time_since_epoch().count());
-    wsClient.queueString(std::move(command), "tune");
+    wsClient.queueString(command.str(), "tune");
 }
 
 void KiwiSDRClient::sendAgcLine() {
@@ -588,14 +596,15 @@ void KiwiSDRClient::sendAgcLine() {
         snap.hang = false;
         snap.manualGainDb = narrowGainDb.load();
     }
-    wsClient.queueString(fmt::format("SET agc={} hang={} thresh={} slope={} decay={} manGain={}",
-                                     snap.enabled ? 1 : 0,
-                                     snap.hang ? 1 : 0,
-                                     snap.thresholdDb,
-                                     snap.slopeDb,
-                                     snap.decayMs,
-                                     snap.manualGainDb),
-                         "agc");
+    std::ostringstream command;
+    command.imbue(std::locale::classic());
+    command << "SET agc=" << (snap.enabled ? 1 : 0)
+            << " hang=" << (snap.hang ? 1 : 0)
+            << " thresh=" << snap.thresholdDb
+            << " slope=" << snap.slopeDb
+            << " decay=" << snap.decayMs
+            << " manGain=" << snap.manualGainDb;
+    wsClient.queueString(command.str(), "agc");
 }
 
 void KiwiSDRClient::parseMsgFrame(const std::string& msg) {
