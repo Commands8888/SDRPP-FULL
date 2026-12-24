@@ -28,6 +28,8 @@ public:
         // and would be silently desynced by an extra local decimation step
         // it doesn't know about.
         bool supportsPostDecimation = true;
+        // Optional UI-thread callback run once per frame for network sources.
+        void (*uiTickHandler)(void* ctx) = nullptr;
     };
 
     enum TuningMode {
@@ -39,6 +41,7 @@ public:
     void unregisterSource(std::string name);
     void selectSource(std::string name);
     void showSelectedMenu();
+    void uiTick();
     void start();
     void stop();
     void tune(double freq);
