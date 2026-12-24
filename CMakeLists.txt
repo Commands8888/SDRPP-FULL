@@ -159,6 +159,10 @@ endif ()
 # keeping Linux distro package discovery working.
 include(${CMAKE_SOURCE_DIR}/cmake/sdrpp_find_dep.cmake)
 
+if (OPT_BUILD_TESTS)
+    enable_testing()
+endif ()
+
 # Debug menu: off by default. Compiled in for
 #   1) CI nightly builds — any GitHub Actions build that is not a release-tag
 #      build (GITHUB_REF_TYPE is "tag" only when a pushed vX.Y.Z tag is being
@@ -169,6 +173,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/sdrpp_find_dep.cmake)
 # references (IMGUI_DISABLE_DEMO_WINDOWS turns imgui_demo.cpp into empty
 # stubs; the symbols remain, keeping the generated exports.def valid).
 # Applied before any add_subdirectory so every in-tree target agrees.
+option(OPT_BUILD_TESTS "Build offline core and network receiver regression tests" OFF)
 option(OPT_DEBUG_MENU "Compile the debug menu into all configurations" OFF)
 set(_sdrpp_debug_menu ${OPT_DEBUG_MENU})
 if (NOT _sdrpp_debug_menu AND DEFINED ENV{GITHUB_ACTIONS} AND NOT "$ENV{GITHUB_REF_TYPE}" STREQUAL "tag")
