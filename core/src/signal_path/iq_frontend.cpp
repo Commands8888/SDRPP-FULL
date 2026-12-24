@@ -3,6 +3,7 @@
 #include <exception>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <vector>
 #include "../dsp/window/rectangular.h"
 #include "../dsp/window/hamming.h"
