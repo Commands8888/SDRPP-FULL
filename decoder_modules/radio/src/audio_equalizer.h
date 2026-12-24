@@ -53,13 +53,14 @@ namespace radio {
         void process(int count, const dsp::stereo_t* input, dsp::stereo_t* output) {
             if (count <= 0) { return; }
 
-            AudioEQSettings settings;
             {
-                // One short lock per audio packet. The DSP never holds this
-                // lock while filtering samples or waiting on a stream.
-                std::lock_guard<std::mutex> lock(parametersMutex);
-                settings = requested;
+                // Take a coherent settings snapshot without ever waiting on
+                // the UI thread. If the UI is publishing at this instant, the
+                // DSP keeps the previous complete snapshot for this packet.
+                std::unique_lock<std::mutex> lock(parametersMutex, std::try_to_lock);
+                if (lock.owns_lock()) { activeSettings = requested; }
             }
+            const AudioEQSettings& settings = activeSettings;
 
             const float sampleRate = targetSampleRate.load(std::memory_order_relaxed);
             if (sampleRate != appliedSampleRate) {
