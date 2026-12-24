@@ -125,6 +125,7 @@ public:
         handler.tuneHandler = tune;
         handler.uiTickHandler = uiTick;
         handler.stream = output.get();
+        handler.supportsPostDecimation = false;
                 sigpath::sourceManager.registerSource("UberSDR", &handler);
 
         remote::RemoteHandler remoteHandler;
