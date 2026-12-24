@@ -193,6 +193,7 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
                 const int n = std::min(count - offset, rawStream.capacity());
                 memcpy(rawStream.writeBuf, samples + offset, n * sizeof(dsp::complex_t));
                 if (!rawStream.swap(n)) { return; }
+                firstAudioReceived.store(true, std::memory_order_release);
                 sndPushed += (uint64_t)n;
                 offset += n;
             }
@@ -455,8 +456,16 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
     static void uiTick(void* ctx) {
         KiwiSDRSourceModule* _this = (KiwiSDRSourceModule*)ctx;
         if (_this->sessionEnded.exchange(false) && _this->running.load()) {
-            gui::mainWindow.setPlayState(false);
+            if (!gui::mainWindow.isPlaying()) {
+                gui::mainWindow.reportPlaybackFailure("KiwiSDR disconnected before audio started");
+            }
+            else {
+                gui::mainWindow.setPlayState(false);
+            }
             return;
+        }
+        if (_this->firstAudioReceived.exchange(false, std::memory_order_acq_rel)) {
+            gui::mainWindow.confirmPlaybackStarted();
         }
         const int rate = _this->kiwiSdrClient.audioRate();
         if (rate != _this->appliedRate) {
@@ -746,6 +755,8 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
         if (_this->running.load()) { return; }
         if (_this->running.exchange(true)) { return; }
         _this->sessionEnded = false;
+        _this->firstAudioReceived = false;
+        gui::mainWindow.deferPlaybackStart();
         {
             std::lock_guard lck(_this->bufferModeMtx);
             _this->rawStream.clearWriteStop();
@@ -1038,6 +1049,7 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
     bool enabled = true;
     bool kiwisdrTls = false;
     std::atomic<bool> sessionEnded{false};
+    std::atomic<bool> firstAudioReceived{false};
     std::atomic<bool> running{false};
     std::atomic<bool> connected{false};
     // Shared prebuffer target in milliseconds; applied live while playing.
