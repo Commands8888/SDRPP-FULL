@@ -28,6 +28,7 @@
 #endif
 #include <filesystem>
 #include <utils/executable_path.h>
+#include <utils/flog.h>
 #include <signal_path/source.h>
 #include <gui/dialogs/loading_screen.h>
 #include <gui/colormaps.h>
@@ -469,6 +470,16 @@ void MainWindow::draw() {
         ImGui::PopID();
     }
     if (playButtonLocked && !tmpPlaySate) { style::endDisabled(); }
+
+    if (!playbackFailure.empty()) {
+        if (std::chrono::steady_clock::now() < playbackFailureUntil) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s", playbackFailure.c_str());
+        }
+        else {
+            playbackFailure.clear();
+        }
+    }
 
     // Handle auto-start
     if (autostart) {
