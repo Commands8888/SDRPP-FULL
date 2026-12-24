@@ -65,7 +65,7 @@ apt_install_with_refresh() {
 # Install dependencies and tools
 apt_install_with_refresh build-essential cmake git pkg-config libfftw3-dev libglfw3-dev ${VOLK_PACKAGE} liborc-0.4-dev libzstd-dev ${CURL_APT} libairspy-dev libairspyhf-dev \
     libiio-dev libad9361-dev librtaudio-dev libhackrf-dev libusb-1.0-0-dev libbladerf-dev liblimesuite-dev p7zip-full wget portaudio19-dev \
-    libcodec2-dev libflac-dev libopus-dev libogg-dev ${DSD_APT} ${MODE_TEST_APT} autoconf libtool xxd libspdlog-dev ${EXTRA_APT}
+    libcodec2-dev libflac-dev libopus-dev libogg-dev zlib1g-dev ${DSD_APT} ${MODE_TEST_APT} autoconf libtool xxd libspdlog-dev ${EXTRA_APT}
 
 # Older base images (Debian bullseye, Ubuntu focal) ship a cmake too old for
 # the --preset CLI (3.19+) and CMakePresets v3 (3.21+) that deps/ relies on.
