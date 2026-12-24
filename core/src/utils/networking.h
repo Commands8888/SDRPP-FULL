@@ -56,6 +56,14 @@ namespace net {
 
         int read(int count, uint8_t* buf, bool enforceSize = true);
         bool write(int count, uint8_t* buf);
+        // TCP only. Lets the kernel notice a peer that vanished without
+        // closing (power loss, cable, Wi-Fi): keepalive probes after idleSec
+        // of silence, every intervalSec, giving up after probes; and, where
+        // supported (Linux), unacknowledged sent data fails the connection
+        // after userTimeoutMs instead of the default ~15 minutes, so a send
+        // blocked on a dead peer returns. Options a platform lacks are
+        // skipped. Returns false if SO_KEEPALIVE itself could not be set.
+        bool setLivenessChecks(int idleSec, int intervalSec, int probes, int userTimeoutMs);
         void readAsync(int count, uint8_t* buf, void (*handler)(int count, uint8_t* buf, void* ctx), void* ctx, bool enforceSize = true);
         void writeAsync(int count, uint8_t* buf);
 
@@ -68,6 +76,12 @@ namespace net {
         // (accept, baseband, control), written under connectionOpenMtx; atomic
         // so those reads aren't a data race.
         std::atomic<bool> connectionOpen{false};
+        // connectionOpen only tracks the peer state. These track the descriptor
+        // itself: close() shuts it down exactly once (even after a remote
+        // disconnect already cleared connectionOpen) and the destructor
+        // releases it. Guarded by closeMtx.
+        bool socketShutdown = false;
+        bool socketReleased = false;
 
         std::mutex readMtx;
         std::mutex writeMtx;
@@ -109,10 +123,16 @@ namespace net {
     private:
         void worker();
 
-        bool listening = false;
+        std::atomic<bool> listening{false};
         bool stopWorker = false;
+        // Same as ConnClass: listening goes false when accept() fails, so it
+        // cannot double as the "descriptor still open" flag. Guarded by
+        // closeMtx.
+        bool socketShutdown = false;
+        bool socketReleased = false;
 
         std::mutex acceptMtx;
+        std::mutex closeMtx;
         std::mutex acceptQueueMtx;
         std::condition_variable acceptQueueCnd;
         std::vector<ListenerAcceptEntry> acceptQueue;
@@ -124,10 +144,9 @@ namespace net {
     typedef std::unique_ptr<ListenerClass> Listener;
 
     Conn connect(std::string host, uint16_t port);
+    // timeoutMS bounds name resolution and the TCP handshake.
+    Conn connect(std::string host, uint16_t port, int timeoutMS);
     Listener listen(std::string host, uint16_t port);
     Conn openUDP(std::string host, uint16_t port, std::string remoteHost, uint16_t remotePort, bool bindSocket = true);
 
-#ifdef _WIN32
-    extern bool winsock_init;
-#endif
 }
