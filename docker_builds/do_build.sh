@@ -87,11 +87,13 @@ fi
 git config --global --add safe.directory /root/SDRPlusPlus
 
 cd SDRPlusPlus
-cmake --preset ci-linux-deb ${CURL_DEP_ARG} ${DSD_CMAKE_ARG}
+cmake --preset ci-linux-deb -DOPT_BUILD_TESTS=ON ${CURL_DEP_ARG} ${DSD_CMAKE_ARG}
 bash scripts/test_rtl_async_teardown.sh \
     deps/build-default-Release/dep_librtlsdr-prefix/src/dep_librtlsdr
 cd build
 make VERBOSE=1 -j"$(nproc)"
+# Run the offline regression suites for the remote spectrum, OpenWebRX+ and UberSDR paths.
+ctest --test-dir . --output-on-failure
 # Standalone DSP checks for the Radio five-band audio equalizer.
 bash ../scripts/test_audio_equalizer.sh
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
