@@ -138,6 +138,11 @@ sdrpp_link_dep(sdrpp_core libogg PRIVATE
     PC_NAME      ogg
     TARGETS      Ogg::ogg)
 
+if (WIN32)
+    # net::proxy resolves the active Windows system/PAC proxy with WinHTTP.
+    target_link_libraries(sdrpp_core PRIVATE winhttp)
+endif ()
+
 if (NOT ANDROID)
     find_package(OpenGL REQUIRED)
     target_link_libraries(sdrpp_core PUBLIC OpenGL::GL)
