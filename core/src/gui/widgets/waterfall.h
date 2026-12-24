@@ -91,6 +91,7 @@ namespace ImGui {
         void draw();
         float* getFFTBuffer();
         void pushFFT();
+        void resetHistory();
         int getFFTFrameIndex();
 
         void updatePallette(float colors[][3], int colorCount);
