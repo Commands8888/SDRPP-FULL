@@ -198,6 +198,49 @@ void IQFrontEnd::removeVFO(std::string name) {
     delete vfoIn;
 }
 
+void IQFrontEnd::setSpectrumProvider(SpectrumProvider* provider) {
+    if (provider == _spectrumProvider) { return; }
+
+    const bool wasLocal = (_spectrumProvider == nullptr);
+    if (provider && wasLocal) {
+        // Stop the consumer before its producer. Neither can remain bound to
+        // fftIn while a remote provider owns the waterfall.
+        fftSink.stop();
+        reshape.stop();
+        split.unbindStream(&fftIn);
+        fftIn.flush();
+    }
+    else if (!provider && !wasLocal) {
+        // Publish the local state before rebuilding, so the FFT path is live
+        // again. Restore the previous provider if allocation/replanning fails.
+        SpectrumProvider* previous = _spectrumProvider;
+        _spectrumProvider = nullptr;
+        try {
+            updateFFTPath(true);
+            split.bindStream(&fftIn);
+        }
+        catch (...) {
+            _spectrumProvider = previous;
+            throw;
+        }
+        if (_running) {
+            reshape.start();
+            fftSink.start();
+        }
+    }
+
+    _spectrumProvider = provider;
+    _spectrumQueue.clear();
+}
+
+void IQFrontEnd::setNarrowIQ(bool narrow, double offset, double width) {
+    _narrowIQOffset = narrow ? offset : 0.0;
+    _narrowIQWidth = narrow ? width : 0.0;
+    if (narrow == _narrowIQ) { return; }
+    _narrowIQ = narrow;
+    onNarrowIQChanged.emit(narrow);
+}
+
 void IQFrontEnd::setFFTSize(int size) {
     _fftSize = size;
     updateFFTPath(true);
@@ -218,6 +261,7 @@ void IQFrontEnd::flushInputBuffer() {
 }
 
 void IQFrontEnd::start() {
+    _running = true;
     // Start input buffer
     inBuf.start();
 
@@ -232,12 +276,15 @@ void IQFrontEnd::start() {
         vfo->start();
     }
 
-    // Start FFT chain
-    reshape.start();
-    fftSink.start();
+    // Start local FFT only when no remote server spectrum is active.
+    if (!_spectrumProvider) {
+        reshape.start();
+        fftSink.start();
+    }
 }
 
 void IQFrontEnd::stop() {
+    _running = false;
     // Stop input buffer
     inBuf.stop();
 
