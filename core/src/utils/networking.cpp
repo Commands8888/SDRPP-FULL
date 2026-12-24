@@ -1,25 +1,59 @@
 #include <utils/networking.h>
 #include <assert.h>
 #include <utils/flog.h>
+#include <utils/net_connect.h>
+#include <utils/net_resolve.h>
 #include <stdexcept>
+#include <chrono>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/tcp.h>
+#endif
 
 namespace net {
-
+    static void closeSocket(Socket sock) {
 #ifdef _WIN32
-    extern bool winsock_init = false;
+        closesocket(sock);
+#else
+        ::close(sock);
 #endif
+    }
+
+    // Wakes threads blocked in recv()/send()/accept() on sock without
+    // releasing the descriptor. On Linux shutdown() does that; Winsock's
+    // shutdown() leaves a blocked recv()/accept() waiting, so the socket's
+    // pending I/O is also cancelled (the call fails with WSAEINTR).
+    static void shutdownSocket(Socket sock) {
+#ifdef _WIN32
+        ::shutdown(sock, SD_BOTH);
+        CancelIoEx(reinterpret_cast<HANDLE>(sock), nullptr);
+#else
+        ::shutdown(sock, SHUT_RDWR);
+#endif
+    }
 
     ConnClass::ConnClass(Socket sock, struct sockaddr_in raddr, bool udp) {
         _sock = sock;
         _udp = udp;
         remoteAddr = raddr;
         connectionOpen = true;
-        readWorkerThread = std::thread(&ConnClass::readWorker, this);
-        writeWorkerThread = std::thread(&ConnClass::writeWorker, this);
     }
 
     ConnClass::~ConnClass() {
         ConnClass::close();
+
+        // Only the owner destroys a connection, and nobody else can still be
+        // inside read()/write() on it then, so this is the one safe point to
+        // release the descriptor. A close() from another thread only shuts it
+        // down; releasing it there could let a concurrent recv()/send() hit a
+        // descriptor number already reused by an unrelated open.
+        std::lock_guard lck(closeMtx);
+        if (!socketReleased) {
+            socketReleased = true;
+            closeSocket(_sock);
+        }
     }
 
     void ConnClass::close() {
@@ -35,18 +69,17 @@ namespace net {
         readQueueCnd.notify_all();
         writeQueueCnd.notify_all();
 
-        if (connectionOpen) {
-#ifdef _WIN32
-            closesocket(_sock);
-#else
-            ::shutdown(_sock, SHUT_RDWR);
-            ::close(_sock);
-#endif
+        // Wake any thread blocked in recv()/send() on this connection, even
+        // if the peer already disconnected (which clears connectionOpen before
+        // we get here). The descriptor itself is released by the destructor.
+        if (!socketShutdown) {
+            socketShutdown = true;
+            shutdownSocket(_sock);
         }
 
         // Wait for the theads to terminate
-        if (readWorkerThread.joinable()) { readWorkerThread.join(); }
-        if (writeWorkerThread.joinable()) { writeWorkerThread.join(); }
+        if (readWorkerThread.joinable() && readWorkerThread.get_id() != std::this_thread::get_id()) { readWorkerThread.join(); }
+        if (writeWorkerThread.joinable() && writeWorkerThread.get_id() != std::this_thread::get_id()) { writeWorkerThread.join(); }
 
         {
             std::lock_guard lck(connectionOpenMtx);
@@ -60,7 +93,10 @@ namespace net {
     }
 
     void ConnClass::waitForEnd() {
-        std::unique_lock lck(readQueueMtx);
+        // Wait with the same mutex the writers hold when clearing
+        // connectionOpen, otherwise the notify can slip between the predicate
+        // check and the wait and this blocks forever.
+        std::unique_lock lck(connectionOpenMtx);
         connectionOpenCnd.wait(lck, [this]() { return !connectionOpen; });
     }
 
@@ -123,7 +159,7 @@ namespace net {
 
         int beenWritten = 0;
         while (beenWritten < count) {
-            ret = send(_sock, (char*)buf, count, 0);
+            ret = send(_sock, (char*)&buf[beenWritten], count - beenWritten, 0);
             if (ret <= 0) {
                 {
                     std::lock_guard lck(connectionOpenMtx);
@@ -138,6 +174,43 @@ namespace net {
         return true;
     }
 
+    bool ConnClass::setLivenessChecks(int idleSec, int intervalSec, int probes, int userTimeoutMs) {
+        if (_udp) { return false; }
+#ifdef _WIN32
+        DWORD on = 1;
+        if (setsockopt(_sock, SOL_SOCKET, SO_KEEPALIVE, (const char*)&on, sizeof(on)) != 0) { return false; }
+#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
+        DWORD idle = idleSec, interval = intervalSec, count = probes;
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPIDLE, (const char*)&idle, sizeof(idle));
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPINTVL, (const char*)&interval, sizeof(interval));
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPCNT, (const char*)&count, sizeof(count));
+#endif
+        (void)userTimeoutMs;
+#else
+        int on = 1;
+        if (setsockopt(_sock, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on)) != 0) { return false; }
+#if defined(TCP_KEEPIDLE)
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPIDLE, &idleSec, sizeof(idleSec));
+#elif defined(TCP_KEEPALIVE)
+        // macOS names the idle time TCP_KEEPALIVE.
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPALIVE, &idleSec, sizeof(idleSec));
+#endif
+#ifdef TCP_KEEPINTVL
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPINTVL, &intervalSec, sizeof(intervalSec));
+#endif
+#ifdef TCP_KEEPCNT
+        setsockopt(_sock, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
+#endif
+#ifdef TCP_USER_TIMEOUT
+        unsigned int timeout = (unsigned int)userTimeoutMs;
+        setsockopt(_sock, IPPROTO_TCP, TCP_USER_TIMEOUT, &timeout, sizeof(timeout));
+#else
+        (void)userTimeoutMs;
+#endif
+#endif
+        return true;
+    }
+
     void ConnClass::readAsync(int count, uint8_t* buf, void (*handler)(int count, uint8_t* buf, void* ctx), void* ctx, bool enforceSize) {
         if (!connectionOpen) { return; }
         // Create entry
@@ -148,10 +221,16 @@ namespace net {
         entry.ctx = ctx;
         entry.enforceSize = enforceSize;
 
-        // Add entry to queue
+        // Add entry to queue and create the worker only if this connection
+        // actually uses asynchronous reads. Write-only users otherwise paid
+        // for two idle threads per connection.
         {
             std::lock_guard lck(readQueueMtx);
+            if (stopWorkers || !connectionOpen) { return; }
             readQueue.push_back(entry);
+            if (!readWorkerThread.joinable()) {
+                readWorkerThread = std::thread(&ConnClass::readWorker, this);
+            }
         }
 
         // Notify read worker
@@ -168,7 +247,11 @@ namespace net {
         // Add entry to queue
         {
             std::lock_guard lck(writeQueueMtx);
+            if (stopWorkers || !connectionOpen) { return; }
             writeQueue.push_back(entry);
+            if (!writeWorkerThread.joinable()) {
+                writeWorkerThread = std::thread(&ConnClass::writeWorker, this);
+            }
         }
 
         // Notify write worker
@@ -249,7 +332,7 @@ namespace net {
         if (_sock < 0) {
 #endif
             listening = false;
-            throw std::runtime_error("Could not bind socket");
+            throw std::runtime_error("Could not accept connection");
             return NULL;
         }
 
@@ -274,23 +357,32 @@ namespace net {
     }
 
     void ListenerClass::close() {
+        std::lock_guard lckc(closeMtx);
         {
             std::lock_guard lck(acceptQueueMtx);
             stopWorker = true;
         }
         acceptQueueCnd.notify_all();
 
-        if (listening) {
-#ifdef _WIN32
-            closesocket(sock);
-#else
-            ::shutdown(sock, SHUT_RDWR);
-            ::close(sock);
-#endif
+        // Wake the accept worker first and release the descriptor only once
+        // it has left accept(), so it can never accept on a reused number.
+        // listening may already be false if accept() failed; the socket still
+        // has to be released.
+        if (!socketShutdown) {
+            socketShutdown = true;
+            shutdownSocket(sock);
         }
 
-        if (acceptWorkerThread.joinable()) { acceptWorkerThread.join(); }
+        // A handler running on the worker may close its own listener; that
+        // thread cannot be joined from itself, and the destructor, running on
+        // another thread, joins it and releases the descriptor.
+        bool onWorker = acceptWorkerThread.get_id() == std::this_thread::get_id();
+        if (acceptWorkerThread.joinable() && !onWorker) { acceptWorkerThread.join(); }
 
+        if (!onWorker && !socketReleased) {
+            socketReleased = true;
+            closeSocket(sock);
+        }
 
         listening = false;
     }
@@ -329,49 +421,91 @@ namespace net {
 
 
     Conn connect(std::string host, uint16_t port) {
-        Socket sock;
+        return connect(std::move(host), port, -1);
+    }
 
-#ifdef _WIN32
-        // Initialize WinSock2
-        if (!winsock_init) {
-            WSADATA wsa;
-            if (WSAStartup(MAKEWORD(2, 2), &wsa)) {
-                throw std::runtime_error("Could not initialize WinSock2");
-                return NULL;
+    Conn connect(std::string host, uint16_t port, int timeoutMS) {
+        detail::ensureInit();
+
+        const auto started = std::chrono::steady_clock::now();
+
+        // Resolve the address within the same overall deadline as connect().
+        sockaddr_in addr{};
+        detail::ResolveStatus resolveStatus = detail::resolveIPv4(host, port, timeoutMS, addr);
+        if (resolveStatus != detail::ResolveStatus::SUCCESS) {
+            if (resolveStatus == detail::ResolveStatus::TIMEOUT) {
+                throw std::runtime_error("Host name resolution timed out");
             }
-            winsock_init = true;
+            throw std::runtime_error("Could not resolve host");
         }
-        assert(winsock_init);
+
+        // Create a socket only after resolution, so a resolver setup failure
+        // cannot leak the handle.
+        Socket sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifdef _WIN32
+        if (sock == INVALID_SOCKET) {
 #else
-        signal(SIGPIPE, SIG_IGN);
+        if (sock < 0) {
+#endif
+            throw std::runtime_error("Could not create socket");
+        }
+
+        if (timeoutMS < 0) {
+            if (::connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+                int connectError = detail::lastOsError();
+                closeSocket(sock);
+                throw std::runtime_error("Could not connect to host: " + detail::osErrorString(connectError));
+            }
+            return Conn(new ConnClass(sock));
+        }
+
+        // Make the handshake non-blocking, so an unreachable server cannot
+        // hold the GUI thread until the OS-level TCP retry timeout expires.
+#ifdef _WIN32
+        u_long nonBlocking = 1;
+        if (ioctlsocket(sock, FIONBIO, &nonBlocking) != 0) {
+            closeSocket(sock);
+            throw std::runtime_error("Could not configure non-blocking socket");
+        }
+#else
+        int oldFlags = fcntl(sock, F_GETFL, 0);
+        if (oldFlags < 0 || fcntl(sock, F_SETFL, oldFlags | O_NONBLOCK) < 0) {
+            closeSocket(sock);
+            throw std::runtime_error("Could not configure non-blocking socket");
+        }
 #endif
 
-        // Create a socket
-        sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (sock < 0) {
-            throw std::runtime_error("Could not create socket");
-            return NULL;
+        int remainingMS = detail::remainingTimeoutMs(started, timeoutMS);
+        if (remainingMS <= 0) {
+            closeSocket(sock);
+            throw std::runtime_error("Connection timed out");
         }
 
-        // Get address from hostname/ip
-        hostent* remoteHost = gethostbyname(host.c_str());
-        if (remoteHost == NULL || remoteHost->h_addr_list[0] == NULL) {
-            throw std::runtime_error("Could get address from host");
-            return NULL;
+        int connectionError = 0;
+        switch (detail::finishNonblockingConnect(sock, addr, remainingMS, connectionError)) {
+        case detail::ConnectStatus::TIMEOUT:
+            closeSocket(sock);
+            throw std::runtime_error("Connection timed out");
+        case detail::ConnectStatus::FAILED:
+            closeSocket(sock);
+            throw std::runtime_error("Could not connect to host: " + detail::osErrorString(connectionError));
+        case detail::ConnectStatus::SUCCESS:
+            break;
         }
-        uint32_t* naddr = (uint32_t*)remoteHost->h_addr_list[0];
 
-        // Create host address
-        struct sockaddr_in addr;
-        addr.sin_addr.s_addr = *naddr;
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(port);
-
-        // Connect to host
-        if (::connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-            throw std::runtime_error("Could not connect to host");
-            return NULL;
+        // ConnClass expects a regular blocking stream socket for its workers.
+#ifdef _WIN32
+        nonBlocking = 0;
+        if (ioctlsocket(sock, FIONBIO, &nonBlocking) != 0) {
+            closeSocket(sock);
+            throw std::runtime_error("Could not restore blocking socket mode");
         }
+#else
+        if (fcntl(sock, F_SETFL, oldFlags) < 0) {
+            closeSocket(sock);
+            throw std::runtime_error("Could not restore blocking socket mode");
+        }
+#endif
 
         return Conn(new ConnClass(sock));
     }
@@ -379,20 +513,7 @@ namespace net {
     Listener listen(std::string host, uint16_t port) {
         Socket listenSock;
 
-#ifdef _WIN32
-        // Initialize WinSock2
-        if (!winsock_init) {
-            WSADATA wsa;
-            if (WSAStartup(MAKEWORD(2, 2), &wsa)) {
-                throw std::runtime_error("Could not initialize WinSock2");
-                return NULL;
-            }
-            winsock_init = true;
-        }
-        assert(winsock_init);
-#else
-        signal(SIGPIPE, SIG_IGN);
-#endif
+        detail::ensureInit();
 
         // Create a socket
         listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -408,6 +529,7 @@ namespace net {
         // so we use it only for non-Windows systems
         int enable = 1;
         if (setsockopt(listenSock, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int)) < 0) {
+            closeSocket(listenSock);
             throw std::runtime_error("Could not configure socket");
             return NULL;
         }
@@ -416,6 +538,7 @@ namespace net {
         // Get address from hostname/ip
         hostent* remoteHost = gethostbyname(host.c_str());
         if (remoteHost == NULL || remoteHost->h_addr_list[0] == NULL) {
+            closeSocket(listenSock);
             throw std::runtime_error("Could get address from host");
             return NULL;
         }
@@ -429,12 +552,14 @@ namespace net {
 
         // Bind socket
         if (bind(listenSock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+            closeSocket(listenSock);
             throw std::runtime_error("Could not bind socket");
             return NULL;
         }
 
         // Listen
         if (::listen(listenSock, SOMAXCONN) != 0) {
+            closeSocket(listenSock);
             throw std::runtime_error("Could not listen");
             return NULL;
         }
@@ -445,20 +570,7 @@ namespace net {
     Conn openUDP(std::string host, uint16_t port, std::string remoteHost, uint16_t remotePort, bool bindSocket) {
         Socket sock;
 
-#ifdef _WIN32
-        // Initialize WinSock2
-        if (!winsock_init) {
-            WSADATA wsa;
-            if (WSAStartup(MAKEWORD(2, 2), &wsa)) {
-                throw std::runtime_error("Could not initialize WinSock2");
-                return NULL;
-            }
-            winsock_init = true;
-        }
-        assert(winsock_init);
-#else
-        signal(SIGPIPE, SIG_IGN);
-#endif
+        detail::ensureInit();
 
         // Create a socket
         sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -470,6 +582,7 @@ namespace net {
         // Get address from local hostname/ip
         hostent* _host = gethostbyname(host.c_str());
         if (_host == NULL || _host->h_addr_list[0] == NULL) {
+            closeSocket(sock);
             throw std::runtime_error("Could get address from host");
             return NULL;
         }
@@ -477,6 +590,7 @@ namespace net {
         // Get address from remote hostname/ip
         hostent* _remoteHost = gethostbyname(remoteHost.c_str());
         if (_remoteHost == NULL || _remoteHost->h_addr_list[0] == NULL) {
+            closeSocket(sock);
             throw std::runtime_error("Could get address from host");
             return NULL;
         }
@@ -498,6 +612,7 @@ namespace net {
         if (bindSocket) {
             int err = bind(sock, (struct sockaddr*)&addr, sizeof(addr));
             if (err < 0) {
+                closeSocket(sock);
                 throw std::runtime_error("Could not bind socket");
                 return NULL;
             }
