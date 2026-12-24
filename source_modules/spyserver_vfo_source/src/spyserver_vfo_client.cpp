@@ -1,4 +1,5 @@
 #include <spyserver_vfo_client.h>
+#include <utils/proxy.h>
 #include <volk/volk.h>
 #include <cstring>
 #include <chrono>
@@ -268,7 +269,7 @@ namespace spyservervfo {
     }
 
     SpyServerVFOClient connect(std::string host, uint16_t port, dsp::stream<dsp::complex_t>* iqOut, FFTHandler fftHandler, void* fftCtx) {
-        net::Conn conn = net::connect(host, port);
+        net::Conn conn = net::proxy::connect(host, port, 10000);
         if (!conn) {
             return NULL;
         }
