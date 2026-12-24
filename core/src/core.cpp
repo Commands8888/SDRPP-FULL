@@ -74,6 +74,8 @@ namespace core {
         gui::waterfall.setViewOffset(0.0);
         gui::waterfall.setViewBandwidth(spanHz);
         gui::mainWindow.setViewBandwidthSlider(1.0);
+        gui::mainWindow.displaySpanConfirmed(spanHz);
+        gui::mainWindow.clampVFOsToSpan();
         if (changed) { gui::waterfall.resetHistory(); }
     }
 
