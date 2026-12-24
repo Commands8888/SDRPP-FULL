@@ -1,6 +1,7 @@
 #pragma once
 
 #include <curl/curl.h>
+#include <string>
 
 namespace curl {
     // Process-wide libcurl init/teardown. Call init() exactly once early in
@@ -13,5 +14,5 @@ namespace curl {
     // follow-redirects, no SIGPIPE/SIGALRM, and on Android the OS trust store
     // via CURLOPT_CAPATH. Caller owns the handle and must curl_easy_cleanup()
     // it. Returns nullptr on allocation failure.
-    CURL* make_easy();
+    CURL* make_easy(const std::string& url = std::string());
 }
