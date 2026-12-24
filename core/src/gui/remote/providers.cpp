@@ -225,7 +225,10 @@ namespace remote {
             if (maxSnr > 0) { e.snrDb = maxSnr; }
             e.users = std::atoi(str(entry, "users").c_str());
             e.usersMax = std::atoi(str(entry, "users_max").c_str());
-            const int extApi = std::atoi(str(entry, "ext_api").c_str());
+            // Some directories (notably Web-888) do not publish ext_api.
+            // Missing metadata is unknown, not an explicit browser-only policy.
+            const bool hasExtApi = entry.contains("ext_api");
+            const int extApi = hasExtApi ? std::atoi(str(entry, "ext_api").c_str()) : -1;
             e.version = str(entry, "sw_version");
 
             if (band) { e.details.emplace_back("Band", formatRangeMHz(band->first, band->second)); }
@@ -235,7 +238,7 @@ namespace remote {
             e.details.emplace_back("QTH", latLonToMaidenhead(lat, lon));
             if (maxSnr > 0) { e.details.emplace_back("SNR", std::to_string((int)maxSnr)); }
             if (*e.usersMax > 0) { e.details.emplace_back("USR", std::to_string(*e.users) + "/" + std::to_string(*e.usersMax)); }
-            e.details.emplace_back("EXT API", std::to_string(extApi));
+            if (hasExtApi) { e.details.emplace_back("EXT API", std::to_string(extApi)); }
             e.details.emplace_back("URL", url);
 
             e.flags.push_back("waterfall");
