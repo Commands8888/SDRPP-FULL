@@ -140,7 +140,7 @@ sdrpp_link_dep(sdrpp_core libogg PRIVATE
 
 if (WIN32)
     # net::proxy resolves the active Windows system/PAC proxy with WinHTTP.
-    target_link_libraries(sdrpp_core PRIVATE winhttp)
+    target_link_libraries(sdrpp_core PRIVATE winhttp shell32)
 endif ()
 
 if (NOT ANDROID)
