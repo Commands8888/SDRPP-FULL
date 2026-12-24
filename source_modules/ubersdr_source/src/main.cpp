@@ -57,6 +57,12 @@ namespace {
     // noise, which raises it by 0.04 dB.
     constexpr int kNearLosslessMarginDb = 20;
 
+    std::shared_ptr<ubersdr::IqOutput> makeIqOutput(int samples) {
+        auto output = std::make_shared<ubersdr::IqOutput>();
+        output->setBufferSize(samples);
+        return output;
+    }
+
     SessionWorker& primaryWorker() {
         static auto* const worker = new SessionWorker;
         return *worker;
@@ -496,7 +502,7 @@ private:
 
     void openSecondary(int slot, const std::string& vfo, double window, Clock::time_point now) {
         const double frequency = std::round(lastTune.load() + hardwareOffset(window));
-        auto stream = std::make_shared<ubersdr::IqStream>(session->endpoint(), std::make_shared<ubersdr::IqOutput>(4096),
+        auto stream = std::make_shared<ubersdr::IqStream>(session->endpoint(), makeIqOutput(4096),
                                                         "iq", frequency, kSecondaryRate, activeBufferMs, window, slot, vfo);
         stream->setInverted(sigpath::iqFrontEnd.getInvertIQ());
         auto& worker = secondaryWorkers()[slot];
@@ -810,7 +816,7 @@ private:
 
     std::shared_ptr<ubersdr::ReceiverSession> session;
     std::shared_ptr<ubersdr::IqStream> primary;
-    const std::shared_ptr<ubersdr::IqOutput> output = std::make_shared<ubersdr::IqOutput>(8192);
+    const std::shared_ptr<ubersdr::IqOutput> output = makeIqOutput(8192);
     SourceManager::SourceHandler handler{};
     bool primaryReady = false;
     std::string status = "Not connected";

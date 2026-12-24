@@ -34,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -47,6 +48,14 @@ SDRPP_MOD_INFO{
 };
 
 ConfigManager config;
+
+namespace {
+    std::shared_ptr<owrx::Session::Stream> makeOutputStream() {
+        auto output = std::make_shared<owrx::Session::Stream>();
+        output->setBufferSize(8192);
+        return output;
+    }
+}
 
 class OpenWebRxSourceModule : public ModuleManager::Instance {
 public:
@@ -691,7 +700,7 @@ private:
     std::atomic<double> requestedHw{7100000.0};
 
     std::shared_ptr<owrx::Session> session;
-    const std::shared_ptr<owrx::Session::Stream> output = std::make_shared<owrx::Session::Stream>(8192);
+    const std::shared_ptr<owrx::Session::Stream> output = makeOutputStream();
     SourceManager::SourceHandler handler{};
     std::string status = "Not connected";
     bool iqStarted = false;

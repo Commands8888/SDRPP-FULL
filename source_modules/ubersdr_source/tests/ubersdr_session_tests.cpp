@@ -126,7 +126,8 @@ namespace {
         server.accept().admit();
         expect(waitFor([&] { return receiver->admission() != nullptr; }), "admission was never published");
         expect(receiver->admission()->iqModes.size() == 2, "the advertised modes were lost");
-        auto output = std::make_shared<ubersdr::IqOutput>(8192);
+        auto output = std::make_shared<ubersdr::IqOutput>();
+        output->setBufferSize(8192);
         const auto openPrimary = [&](const char* mode, int rate) {
             auto feed = std::make_shared<ubersdr::IqStream>(receiver->endpoint(), output, mode, 7100000, rate, 0, 0.0);
             receiver->replacePrimary(feed);
@@ -152,7 +153,8 @@ namespace {
         expect(output->read_for(1s) == 224, "primary IQ did not reach its DSP stream");
         output->flush();
 
-        auto secondaryOutput = std::make_shared<ubersdr::IqOutput>(4096);
+        auto secondaryOutput = std::make_shared<ubersdr::IqOutput>();
+        secondaryOutput->setBufferSize(4096);
         auto secondary = std::make_shared<ubersdr::IqStream>(receiver->endpoint(), secondaryOutput, "iq", 7130000, 12000, 0, 30000, 1, "test");
         secondaryWorker.submit([secondary, completed] { secondary->runSecondary(); ++*completed; });
         auto vfo = server.accept();

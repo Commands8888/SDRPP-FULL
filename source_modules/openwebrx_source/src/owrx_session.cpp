@@ -25,6 +25,7 @@ namespace owrx {
 
     Session::Session(std::string url, std::shared_ptr<Stream> output, int bufferMs)
         : m_url(std::move(url)), m_output(std::move(output)), m_initialBufferMs(bufferMs) {
+        m_raw.setBufferSize(8192);
         m_client.onHandshake = [this] { m_connectedAt = Clock::now().time_since_epoch().count(); };
         m_client.onConfig = [this](const auto&, bool changed) {
             if (!m_configAt) { m_configAt = Clock::now().time_since_epoch().count(); }

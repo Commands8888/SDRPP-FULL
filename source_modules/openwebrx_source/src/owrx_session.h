@@ -67,7 +67,7 @@ namespace owrx {
         const std::shared_ptr<Stream> m_output;
         const int m_initialBufferMs;
         OpenWebRxClient m_client;
-        Stream m_raw{8192};
+        Stream m_raw;
         dsp::buffer::PrebufferedLink<dsp::complex_t> m_link;
 
         std::mutex m_lifecycleMutex;

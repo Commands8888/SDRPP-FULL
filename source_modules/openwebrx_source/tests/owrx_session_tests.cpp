@@ -128,7 +128,8 @@ namespace {
 
     void testSession() {
         Server server;
-        auto output = std::make_shared<owrx::Session::Stream>(8192);
+        auto output = std::make_shared<owrx::Session::Stream>();
+        output->setBufferSize(8192);
         auto pending = owrx::Session::open(server.url(), output, 0);
         auto stalled = server.accept(); // Leave the HTTP upgrade unanswered.
         const auto begin = Clock::now();

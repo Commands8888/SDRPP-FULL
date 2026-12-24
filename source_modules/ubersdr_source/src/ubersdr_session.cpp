@@ -23,7 +23,9 @@ namespace ubersdr {
                        double frequency, int rate, int bufferMs, double window, int slot, std::string vfo)
         : m_endpoint(endpoint), m_output(std::move(output)), m_mode(std::move(mode)), m_frequency(frequency),
           m_nominalRate(rate), m_bufferMs(bufferMs), m_slot(slot), m_vfo(std::move(vfo)), m_client(endpoint.sessionId),
-          m_raw(slot == 0 ? 8192 : 4096), m_committedWindow(window), m_linkRate(rate) {}
+          m_committedWindow(window), m_linkRate(rate) {
+        m_raw.setBufferSize(slot == 0 ? 8192 : 4096);
+    }
 
     void IqStream::open() {
         if (m_retired) { return; }
