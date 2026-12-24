@@ -54,8 +54,8 @@ CURL* make_easy(const std::string& url) {
         if (!proxy.noProxy.empty()) {
             curl_easy_setopt(h, CURLOPT_NOPROXY, proxy.noProxy.c_str());
         }
-        if (!proxy.username.empty()) {
-            curl_easy_setopt(h, CURLOPT_PROXYUSERNAME, proxy.username.c_str());
+        if (!proxy.user.empty()) {
+            curl_easy_setopt(h, CURLOPT_PROXYUSERNAME, proxy.user.c_str());
             curl_easy_setopt(h, CURLOPT_PROXYPASSWORD, proxy.password.c_str());
             curl_easy_setopt(h, CURLOPT_PROXYAUTH, (long)CURLAUTH_ANY);
         }
