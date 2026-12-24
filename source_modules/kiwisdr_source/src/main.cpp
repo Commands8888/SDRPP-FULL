@@ -141,6 +141,8 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
     KiwiSDRSourceModule(std::string name, const std::string &root) : kiwiSdrClient() {
         this->name = name;
         this->root = root;
+        rawStream.setBufferSize(KIWI_STREAM_BUFFER_SIZE);
+        stream.setBufferSize(KIWI_STREAM_BUFFER_SIZE);
 
         // Not served headless: re-streaming an already networked source adds
         // a pointless hop (a client should connect to the KiwiSDR directly),
@@ -190,7 +192,7 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
         chain.setPrebufferMsec(bufferMs.load(), false, false);
         kiwiSdrClient.onSamples = [this](const dsp::complex_t* samples, int count) {
             for (int offset = 0; offset < count;) {
-                const int n = std::min(count - offset, rawStream.capacity());
+                const int n = std::min(count - offset, KIWI_STREAM_BUFFER_SIZE);
                 memcpy(rawStream.writeBuf, samples + offset, n * sizeof(dsp::complex_t));
                 if (!rawStream.swap(n)) { return; }
                 firstAudioReceived.store(true, std::memory_order_release);
@@ -200,8 +202,11 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
         };
         // Before onSamples: the packet's first sample is the next input.
         kiwiSdrClient.onPacket = [this](const KiwiSDRClient::SndPacket& packet) {
+            if (sessionOrigin == std::chrono::steady_clock::time_point{}) {
+                sessionOrigin = std::chrono::steady_clock::now();
+            }
             const uint64_t first = sndInputBase + sndPushed;
-            seqClock.record(packet.seq, chain.playoutTime(first));
+            seqClock.record(packet.seq, playoutTime(first));
             commitIQWindow(packet, first);
         };
         wfClient.onFrame = [this](const KiwiWaterfallClient::Frame& frame) { onWaterfallFrame(frame); };
@@ -547,7 +552,9 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
     void placeIQWindow() {
         IQWindowInput in;
         const std::string& selected = gui::waterfall.selectedVFO;
-        if (const ImGui::WaterfallVFO* sel = gui::waterfall.getSelectedVFO()) { in.passbands.emplace_back(sel->lowerOffset, sel->upperOffset); }
+        if (auto it = gui::waterfall.vfos.find(selected); it != gui::waterfall.vfos.end() && it->second) {
+            in.passbands.emplace_back(it->second->lowerOffset, it->second->upperOffset);
+        }
         for (auto const& [name, vfo] : gui::waterfall.vfos) {
             if (name != selected) { in.passbands.emplace_back(vfo->lowerOffset, vfo->upperOffset); }
         }
@@ -764,8 +771,9 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
             // A block left unread by the last session would shift this
             // session's input indices (PrebufferedLink::discardUnreadInput).
             _this->chain.discardUnreadInput();
-            _this->sndInputBase = _this->chain.samplesIn();
+            _this->sndInputBase = 0;
             _this->sndPushed = 0;
+            _this->sessionOrigin = std::chrono::steady_clock::time_point{};
             _this->chain.start();
         }
         _this->seqClock.clear();
@@ -983,8 +991,8 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
         if (_this->serverWaterfall) {
             static const char* kSpeeds = "1 fps\0" "5 fps\0" "13 fps\0" "23 fps\0";
             int speedId = _this->wfSpeed - KiwiWaterfallClient::kMinSpeed;
-            ImGui::LeftLabel("Waterfall speed");
-            ImGui::FillWidth();
+            SmGui::LeftLabel("Waterfall speed");
+            SmGui::FillWidth();
             if (ImGui::Combo(("##_kiwisdr_wf_speed_" + _this->name).c_str(), &speedId, kSpeeds)) {
                 _this->wfSpeed = speedId + KiwiWaterfallClient::kMinSpeed;
                 _this->wfClient.setSpeed(_this->wfSpeed);
@@ -1058,8 +1066,8 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
     double freq;
     bool serverBusy = false;
 
-    dsp::stream<dsp::complex_t> rawStream{8192};
-    dsp::stream<dsp::complex_t> stream{8192};
+    dsp::stream<dsp::complex_t> rawStream;
+    dsp::stream<dsp::complex_t> stream;
     dsp::buffer::PrebufferedLink<dsp::complex_t> chain;
     // Guards the prebuffer/bypass mode switch (the chain's routing and
     // start/stop) between the GUI thread and a stop() arriving on the
@@ -1114,6 +1122,18 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
     // sndInputBase + sndPushed.
     uint64_t sndInputBase = 0;
     uint64_t sndPushed = 0;
+    std::chrono::steady_clock::time_point sessionOrigin{};
+
+    static constexpr int KIWI_STREAM_BUFFER_SIZE = 8192;
+
+    std::chrono::steady_clock::time_point playoutTime(uint64_t sampleIndex) const {
+        const auto origin = sessionOrigin == std::chrono::steady_clock::time_point{}
+            ? std::chrono::steady_clock::now() : sessionOrigin;
+        const double rate = std::max(1.0, kiwiSdrClient.sampleRate());
+        const auto sampleOffset = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>((double)sampleIndex / rate));
+        return origin + std::chrono::milliseconds(bufferMs.load()) + sampleOffset;
+    }
 
     std::shared_ptr<KiwiSDRClient> client;
 };
@@ -1142,5 +1162,6 @@ MOD_EXPORT void _END_() {
         // A terminated receive loop can still need to be joined.
         instance->kiwiSdrClient.stop();
     }
-    config.shutdown();
+    config.disableAutoSave();
+    config.save();
 }
