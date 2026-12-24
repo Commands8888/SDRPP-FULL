@@ -55,6 +55,8 @@ option(OPT_BUILD_SPECTRAN_SOURCE "Build Spectran Source Module (Dependencies: Aa
 option(OPT_BUILD_SPECTRAN_HTTP_SOURCE "Build Spectran HTTP Source Module (no dependencies required)" ON)
 option(OPT_BUILD_SPYSERVER_SOURCE "Build SpyServer Source Module (no dependencies required)" ON)
 option(OPT_BUILD_SPYSERVER_VFO_SOURCE "Build SpyServer VFO+FFT Source Module (no dependencies required)" ON)
+option(OPT_BUILD_UBERSDR_SOURCE "Build native UberSDR network receiver module (no additional dependencies)" ON)
+option(OPT_BUILD_OPENWEBRX_SOURCE "Build native OpenWebRX+ IQ receiver module (no additional dependencies)" ON)
 option(OPT_BUILD_USRP_SOURCE "Build USRP Source Module (libuhd)" OFF)
 
 # Sinks
@@ -235,6 +237,8 @@ sdrpp_add_optional_modules(
     SPECTRAN_HTTP_SOURCE:source_modules/spectran_http_source
     SPYSERVER_SOURCE:source_modules/spyserver_source
     SPYSERVER_VFO_SOURCE:source_modules/spyserver_vfo_source
+    UBERSDR_SOURCE:source_modules/ubersdr_source
+    OPENWEBRX_SOURCE:source_modules/openwebrx_source
     USRP_SOURCE:source_modules/usrp_source
 )
 
