@@ -70,6 +70,8 @@ public:
 
     dsp::channel::RxVFO* addVFO(std::string name, double sampleRate, double bandwidth, double offset);
     void removeVFO(std::string name);
+    bool routeVFOInput(const std::string& name, dsp::stream<dsp::complex_t>* input, double sampleRate);
+    bool isVFORouted(const std::string& name) const { return routedVFOs.count(name) != 0; }
 
     void setFFTSize(int size);
     void setFFTRate(double rate);
@@ -119,6 +121,7 @@ protected:
     // VFOs
     std::map<std::string, dsp::stream<dsp::complex_t>*> vfoStreams;
     std::map<std::string, dsp::channel::RxVFO*> vfos;
+    std::map<std::string, double> routedVFOs;
 
     // Parameters
     double _sampleRate;
