@@ -50,7 +50,7 @@ cd build
 
 make -j"$(nproc)"
 # Exercise the offline regression suites in the portable Linux build as well.
-ctest --test-dir . --output-on-failure -R '^(spectrum_frame_tests|ubersdr_spectrum_tests|ubersdr_session_tests|owrx_client_tests|owrx_session_tests)
+ctest --test-dir . --output-on-failure -R '^(spectrum_frame_tests|ubersdr_spectrum_tests|ubersdr_session_tests|owrx_client_tests|owrx_session_tests)'
 
 # ---------------------------------------------------------------------------
 # Install into AppDir.
