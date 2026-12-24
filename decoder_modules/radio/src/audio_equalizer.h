@@ -210,6 +210,7 @@ namespace radio {
 
         std::mutex parametersMutex;
         AudioEQSettings requested;
+        AudioEQSettings activeSettings;
         std::atomic<float> targetSampleRate { 48000.0f };
         std::atomic<bool> modeAllowed { false };
 
