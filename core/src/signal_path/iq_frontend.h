@@ -9,6 +9,12 @@
 #include "../dsp/sink/handler_sink.h"
 #include "../dsp/math/conjugate.h"
 #include <fftw3.h>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
 #include "spectrum_provider.h"
 #include "spectrum_frame.h"
 #include <utils/event.h>
