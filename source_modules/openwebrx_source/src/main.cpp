@@ -96,6 +96,7 @@ public:
         handler.tuneHandler = tune;
         handler.uiTickHandler = uiTick;
         handler.stream = output.get();
+        handler.supportsPostDecimation = false;
         sigpath::sourceManager.registerSource("OpenWebRX+", &handler);
 
         remote::RemoteHandler remoteHandler;
