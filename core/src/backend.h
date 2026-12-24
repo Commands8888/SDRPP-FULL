@@ -4,6 +4,7 @@
 namespace backend {
     int init(std::string resDir = "");
     float getContentScale();
+    bool openUrl(const std::string& url);
     void setUserScaleFactor(float factor);
     void beginFrame();
     void render(bool vsync = true);
