@@ -420,17 +420,34 @@ int sdrpp_main(int argc, char* argv[]) {
     core::configManager.load(defConfig);
 
     // Load the shared HTTP/WebSocket proxy before any remote source or
-    // directory starts making requests.
+    // directory starts making requests. ConfigManager replaces the defaults
+    // with the on-disk JSON, so older configs may not contain the new network
+    // section (or may contain null/invalid values). Repair it before reading.
     {
         core::configManager.acquire();
-        const auto& network = core::configManager.conf["network"];
+        auto& network = core::configManager.conf["network"];
+        bool networkConfigChanged = false;
+        if (!network.is_object()) {
+            network = json::object();
+            networkConfigChanged = true;
+        }
+
+        const auto& networkDefaults = defConfig["network"];
+        for (const char* key : {"proxyMode", "proxyUrl", "proxyUser",
+                                "proxyPassword", "noProxy"}) {
+            if (!network.contains(key) || !network[key].is_string()) {
+                network[key] = networkDefaults[key];
+                networkConfigChanged = true;
+            }
+        }
+
         net::proxy::Config proxy;
-        proxy.mode = net::proxy::modeFromName(network.value("proxyMode", std::string("system")));
-        proxy.url = network.value("proxyUrl", std::string());
-        proxy.user = network.value("proxyUser", std::string());
-        proxy.password = network.value("proxyPassword", std::string());
-        proxy.noProxy = network.value("noProxy", std::string());
-        core::configManager.release();
+        proxy.mode = net::proxy::modeFromName(network["proxyMode"].get<std::string>());
+        proxy.url = network["proxyUrl"].get<std::string>();
+        proxy.user = network["proxyUser"].get<std::string>();
+        proxy.password = network["proxyPassword"].get<std::string>();
+        proxy.noProxy = network["noProxy"].get<std::string>();
+        core::configManager.release(networkConfigChanged);
         net::proxy::setConfig(proxy);
         flog::info("Network: proxy {}", net::proxy::effective().description);
     }
