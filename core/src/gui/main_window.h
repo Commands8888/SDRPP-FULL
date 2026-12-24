@@ -7,6 +7,7 @@
 #include <string>
 #include <utils/event.h>
 #include <mutex>
+#include <chrono>
 #include <gui/tuner.h>
 
 #define WINDOW_FLAGS ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground
@@ -17,6 +18,8 @@ public:
     void draw();
     void setViewBandwidthSlider(float bandwidth);
     bool sdrIsRunning();
+    void clampVFOsToSpan();
+    void displaySpanConfirmed(double spanHz);
     void setFirstMenuRender();
     void onContentScaleChanged(float oldScale);
 
@@ -27,6 +30,10 @@ public:
     void setVFO(double freq);
 
     void setPlayState(bool _playing);
+    void deferPlaybackStart();
+    void confirmPlaybackStarted();
+    void reportPlaybackFailure(std::string reason);
+    bool playbackRequested() const;
     bool isPlaying();
 
     // Android Back: dismiss the topmost UI layer (popup/modal, then the
@@ -66,6 +73,9 @@ private:
     float bw = 8000000;
     float wheelAccum = 0.0f;
     bool playing = false;
+    bool playbackPending = false;
+    std::string playbackFailure;
+    std::chrono::steady_clock::time_point playbackFailureUntil{};
     bool showCredits = false;
     std::string audioStreamName = "";
     std::string sourceName = "";
