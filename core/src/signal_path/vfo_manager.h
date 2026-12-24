@@ -4,8 +4,6 @@
 #include <utils/event.h>
 #include <atomic>
 #include <mutex>
-#include <atomic>
-#include <mutex>
 
 class VFOManager {
 public:
