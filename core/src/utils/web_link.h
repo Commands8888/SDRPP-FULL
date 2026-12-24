@@ -1,5 +1,5 @@
 #pragma once
-// Web pages in the user's default browser, on every platform SDRIAK runs on.
+// Web pages in the user's default browser through the active platform backend.
 // backend::openUrl() makes the platform call; this layer decides what may be
 // opened and keeps the UI thread from ever waiting for a browser.
 
