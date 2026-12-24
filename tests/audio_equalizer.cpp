@@ -102,15 +102,33 @@ static void testExactBypassAndModeGate() {
         eq.process(256, warmInput.data(), warmOutput.data());
     }
 
-    // Disallowing the current mode must fade to a true, bit-exact bypass.
+    // RAW/DSD mode gating is immediate: the first block is copied unchanged.
     eq.setModeAllowed(false);
+    for (int i = 0; i < static_cast<int>(warmInput.size()); ++i) {
+        const float sample = static_cast<float>(i) * 0.0023f - 0.17f;
+        warmInput[i] = { sample, -sample * 0.7f };
+    }
+    eq.process(static_cast<int>(warmInput.size()), warmInput.data(), warmOutput.data());
+    assert(std::memcmp(warmInput.data(), warmOutput.data(), sizeof(warmInput)) == 0);
+
+    // Manual bypass is deliberately click-smoothed, then becomes bit-exact.
+    eq.setModeAllowed(true);
+    for (int block = 0; block < 500; ++block) {
+        for (int i = 0; i < 256; ++i) {
+            const float sample = 0.1f * std::sin(2.0f * pi * (block * 256 + i) / 64.0f);
+            warmInput[i] = { sample, sample * 0.5f };
+        }
+        eq.process(static_cast<int>(warmInput.size()), warmInput.data(), warmOutput.data());
+    }
+    settings.enabled = false;
+    eq.setParameters(settings);
     for (int block = 0; block < 500; ++block) {
         eq.process(static_cast<int>(warmInput.size()), warmInput.data(), warmOutput.data());
     }
     eq.process(static_cast<int>(input.size()), input.data(), output.data());
     assert(std::memcmp(input.data(), output.data(), sizeof(input)) == 0);
 
-    std::puts("OK: bypass is bit-exact at startup and after transitioning out of active EQ");
+    std::puts("OK: RAW/DSD mode gating is immediate and manual bypass settles to bit-exact output");
 }
 
 static void testAllBandsStereoAndSampleRateChanges() {
