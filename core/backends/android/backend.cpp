@@ -100,6 +100,25 @@ namespace backend {
         return true;
     }
 
+    bool openUrl(const std::string& url) {
+        JniSession jni;
+        if (!jni.valid()) { return false; }
+        jmethodID method = jni.env->GetMethodID(jni.clazz, "openUrl", "(Ljava/lang/String;)Z");
+        if (!method || jni.env->ExceptionCheck()) {
+            jni.env->ExceptionClear();
+            return false;
+        }
+        jstring jurl = jni.env->NewStringUTF(url.c_str());
+        if (!jurl) { return false; }
+        const jboolean opened = jni.env->CallBooleanMethod(app->activity->clazz, method, jurl);
+        jni.env->DeleteLocalRef(jurl);
+        if (jni.env->ExceptionCheck()) {
+            jni.env->ExceptionClear();
+            return false;
+        }
+        return opened == JNI_TRUE;
+    }
+
     void setRestartOnResume(bool value) { restartOnResume = value; }
 
     void setPlayInBackground(bool value) { playInBackground = value; }
