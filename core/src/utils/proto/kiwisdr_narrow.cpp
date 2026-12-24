@@ -16,7 +16,8 @@ namespace {
 KiwiMonoToIq::KiwiMonoToIq(double sampleRate) : m_sampleRate(sampleRate) {
     const double transition = kStopHz - kHalfWidthHz;
     const auto taps = dsp::taps::lowPass((kHalfWidthHz + kStopHz) / 2.0, transition, sampleRate, true);
-    m_taps.assign(taps.taps(), taps.taps() + taps.size());
+    m_taps.assign(taps.taps, taps.taps + taps.size);
+    dsp::taps::free(taps);
     // Unity gain at DC, then x2: a real tone puts half its power in each
     // sideband, and the converter keeps one.
     double sum = 0.0;
