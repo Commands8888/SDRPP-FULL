@@ -357,6 +357,7 @@ void MainWindow::draw() {
     }
 
     sigpath::vfoManager.updateFromWaterfall(&gui::waterfall);
+    sigpath::sourceManager.uiTick();
 
     // Handle selection of another VFO
     if (gui::waterfall.selectedVFOChanged) {
