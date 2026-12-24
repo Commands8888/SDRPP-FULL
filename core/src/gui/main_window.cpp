@@ -365,6 +365,20 @@ void MainWindow::draw() {
         }
     }
 
+    // A remote spectrum provider owns the waterfall only while its server
+    // feed is healthy. Check it on the UI thread before source uiTick(): each
+    // module uses the provider transition to retire its server-side IQ window
+    // and avoid registering the failed feed again during this session.
+    if (SpectrumProvider* provider = sigpath::iqFrontEnd.spectrumProvider(); provider && !provider->available()) {
+        const std::string providerName = provider->name();
+        const std::string reason = provider->unavailableReason();
+        flog::warn("Remote spectrum '{}' unavailable ({}); falling back to local FFT",
+                   providerName, reason.empty() ? "no spectrum data" : reason);
+        sigpath::iqFrontEnd.setSpectrumProvider(nullptr);
+        core::clearDisplaySpan();
+        sigpath::vfoManager.clearIQWindow();
+    }
+
     sigpath::vfoManager.updateFromWaterfall(&gui::waterfall);
     sigpath::sourceManager.uiTick();
 
