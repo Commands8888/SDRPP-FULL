@@ -188,3 +188,12 @@ if (SDRPP_BUILD_CORE_TESTS OR OPT_BUILD_TESTS)
     target_include_directories(spectrum_frame_tests PRIVATE "src/")
     add_test(NAME spectrum_frame_tests COMMAND spectrum_frame_tests)
 endif ()
+
+# libcorrect declares its CTest runners EXCLUDE_FROM_ALL. When the shared
+# offline test option is enabled, build those runners as well so ctest does
+# not report registered-but-missing executables on Linux CI.
+if (OPT_BUILD_TESTS AND TARGET test_runners)
+    add_custom_target(sdrpp_libcorrect_test_runners ALL)
+    add_dependencies(sdrpp_libcorrect_test_runners test_runners)
+endif ()
+
