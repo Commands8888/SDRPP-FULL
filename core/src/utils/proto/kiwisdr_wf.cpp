@@ -94,6 +94,7 @@ void KiwiWaterfallClient::start(const std::string& url, int speed, int zoom, dou
     m_keyValues.clear();
     m_ready = false;
     m_failed = false;
+    m_lastFrame = 0;
     m_speed = std::clamp(speed, kMinSpeed, kMaxSpeed);
     m_zoom = zoom;
     m_cfKhz = cfKhz;
@@ -145,9 +146,25 @@ bool KiwiWaterfallClient::waitReady(std::chrono::milliseconds timeout, const std
     return m_ready.load() && !m_failed.load();
 }
 
+bool KiwiWaterfallClient::available() const {
+    if (!m_ready.load(std::memory_order_acquire) || m_failed.load(std::memory_order_acquire)) { return false; }
+    const auto ticks = m_lastFrame.load(std::memory_order_acquire);
+    if (ticks == 0) { return false; }
+    const Clock::time_point lastFrame(Clock::duration(ticks));
+    return Clock::now() - lastFrame < kFrameTimeout;
+}
+
 std::string KiwiWaterfallClient::unavailableReason() const {
-    std::lock_guard<std::mutex> lck(m_mtx);
-    return m_reason;
+    {
+        std::lock_guard<std::mutex> lck(m_mtx);
+        if (!m_reason.empty()) { return m_reason; }
+    }
+    const auto ticks = m_lastFrame.load(std::memory_order_acquire);
+    if (m_ready.load(std::memory_order_acquire) && ticks != 0
+        && Clock::now() - Clock::time_point(Clock::duration(ticks)) >= kFrameTimeout) {
+        return "waterfall frames stopped arriving for 10 seconds";
+    }
+    return {};
 }
 
 KiwiWaterfallClient::Setup KiwiWaterfallClient::setup() const {
@@ -200,6 +217,7 @@ void KiwiWaterfallClient::onMessage(const std::string& msg) {
             frame.bins = m_decoded.data();
             frame.count = n;
         }
+        m_lastFrame.store(Clock::now().time_since_epoch().count(), std::memory_order_release);
         onFrame(frame);
         return;
     }
@@ -267,6 +285,9 @@ void KiwiWaterfallClient::becomeReady() {
     trySend(buf);
     flog::info("KiwiWaterfallClient: zoom_max {}, zoom_cap {}, wf_chans {}, wf_cal {}, bandwidth {}",
                s.zoomMax, s.zoomCap, s.wfChans, s.wfCalDb, s.bandwidthHz);
+    // Start the watchdog grace period at setup. The server's first line may
+    // arrive just after wf_setup, especially at the lowest waterfall speed.
+    m_lastFrame.store(Clock::now().time_since_epoch().count(), std::memory_order_release);
     m_ready = true;
     m_readyCv.notify_all();
 }
