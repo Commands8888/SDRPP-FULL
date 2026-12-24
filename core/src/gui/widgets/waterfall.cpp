@@ -7,6 +7,7 @@
 #include <volk/volk.h>
 #include <utils/flog.h>
 #include <gui/gui.h>
+#include <signal_path/signal_path.h>
 #include <gui/style.h>
 #ifdef __ANDROID__
 #include <android_backend.h>
@@ -972,6 +973,7 @@ namespace ImGui {
     }
 
     void WaterFall::draw() {
+        processRemoteSpectrum();
         buf_mtx.lock();
         window = GetCurrentWindow();
 
@@ -1079,6 +1081,35 @@ namespace ImGui {
         }
 
         buf_mtx.unlock();
+    }
+
+    // Drain server-side spectrum frames on the UI thread. The network
+    // producer only touches the bounded SpectrumQueue; the existing waterfall
+    // buffer, smoothing, hold and VFO metering remain the single render path.
+    void WaterFall::processRemoteSpectrum() {
+        if (!sigpath::iqFrontEnd.spectrumProvider() || !rawFFTs || rawFFTSize <= 0) { return; }
+
+        SpectrumFrame frame;
+        const auto now = std::chrono::steady_clock::now();
+        while (sigpath::iqFrontEnd.popSpectrum(frame, now)) {
+            if (frame.bins.empty() || !(frame.spanHz > 0.0) || !(wholeBandwidth > 0.0)) { continue; }
+
+            const double displayStart = centerFreq - wholeBandwidth / 2.0;
+            const double displayEnd = displayStart + wholeBandwidth;
+            const double frameEnd = frame.startHz + frame.spanHz;
+            const double overlap = (std::min)(frameEnd, displayEnd) - (std::max)(frame.startHz, displayStart);
+            if (overlap < wholeBandwidth / 2.0) { continue; }
+
+            // getFFTBuffer() reserves the current ring line and holds buf_mtx
+            // until pushFFT() finishes processing it.
+            float* destination = getFFTBuffer();
+            if (!destination) { buf_mtx.unlock(); return; }
+            if (!mapSpectrumFrame(frame, displayStart, wholeBandwidth, destination, rawFFTSize)) {
+                buf_mtx.unlock();
+                continue;
+            }
+            pushFFT();
+        }
     }
 
     float* WaterFall::getFFTBuffer() {
