@@ -182,7 +182,7 @@ install(TARGETS sdrpp_core DESTINATION lib)
 
 # Focused, dependency-light regression tests for remote spectrum and IQ helpers.
 option(SDRPP_BUILD_CORE_TESTS "Build SDR++ FULL core unit tests" OFF)
-if (SDRPP_BUILD_CORE_TESTS)
+if (SDRPP_BUILD_CORE_TESTS OR OPT_BUILD_TESTS)
     enable_testing()
     add_executable(spectrum_frame_tests tests/spectrum_frame_tests.cpp)
     target_include_directories(spectrum_frame_tests PRIVATE "src/")
