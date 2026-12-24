@@ -68,6 +68,7 @@ namespace ImGui {
         bool lowerOffsetChanged = false;
         bool upperOffsetChanged = false;
         bool redrawRequired = true;
+        bool outOfWindow = false;
         bool lineVisible = true;
         bool bandwidthChanged = false;
 
