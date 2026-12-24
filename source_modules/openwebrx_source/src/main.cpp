@@ -69,19 +69,20 @@ public:
         if (core::args["server"].b()) { return; }
 
         {
-            auto configAccess = config.read();
-            std::string url;
-            if (configAccess.tryGet("url", url)) { std::snprintf(urlBuf, sizeof urlBuf, "%s", url.c_str()); }
-            int ms = bufferMs;
-            configAccess.tryGet("bufferMs", ms);
+            config.acquire();
+            const auto& configAccess = config.conf;
+            const std::string url = configAccess.value("url", std::string());
+            if (configAccess.contains("url")) { std::snprintf(urlBuf, sizeof urlBuf, "%s", url.c_str()); }
+            int ms = configAccess.value("bufferMs", bufferMs);
             bufferMs = std::clamp(ms, BUFFER_MS_MIN, BUFFER_MS_MAX);
-            configAccess.tryGet("serverWaterfall", serverWaterfall);
+            serverWaterfall = configAccess.value("serverWaterfall", serverWaterfall);
             json recentJson = configAccess.value("recent", json::array());
             if (recentJson.is_array()) {
                 for (const auto& r : recentJson) {
                     if (r.is_string() && recent.size() < RECENT_MAX) { recent.push_back(r.get<std::string>()); }
                 }
             }
+            config.release();
         }
 
         provider.module = this;
@@ -198,7 +199,7 @@ private:
     void connectRemote(const remote::RemoteEntry& entry) {
         const std::string url = entry.target.url();
         std::snprintf(urlBuf, sizeof urlBuf, "%s", url.c_str());
-        config.edit().set("url", url);
+        config.acquire(); config.conf["url"] = url; config.release(true);
         gui::mainWindow.setPlayState(true);
     }
 
@@ -561,9 +562,10 @@ private:
         recent.insert(recent.begin(), url);
         if (recent.size() > RECENT_MAX) { recent.resize(RECENT_MAX); }
         {
-            auto configAccess = config.edit();
-            configAccess.set("url", url);
-            configAccess.set("recent", recent);
+            config.acquire();
+            config.conf["url"] = url;
+            config.conf["recent"] = recent;
+            config.release(true);
         }
         if (auto target = remote::parseTarget(url)) {
             auto entry = remote::manualEntry(remote::RemoteKind::OpenWebRX, *target);
@@ -586,7 +588,7 @@ private:
         ImGui::LeftLabel("Receiver");
         ImGui::FillWidth();
         if (ImGui::InputText(("##_owrx_url_" + _this->name).c_str(), _this->urlBuf, sizeof _this->urlBuf)) {
-            config.edit().set("url", std::string(_this->urlBuf));
+            config.acquire(); config.conf["url"] = std::string(_this->urlBuf); config.release(true);
         }
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("The receiver's page, e.g. http://host:8073/"); }
         if (!_this->recent.empty()) {
@@ -595,14 +597,14 @@ private:
                 for (const auto& r : _this->recent) {
                     if (ImGui::Selectable(r.c_str(), false)) {
                         std::snprintf(_this->urlBuf, sizeof _this->urlBuf, "%s", r.c_str());
-                        config.edit().set("url", r);
+                        config.acquire(); config.conf["url"] = r; config.release(true);
                     }
                 }
                 ImGui::EndCombo();
             }
         }
         if (ImGui::Checkbox(("Server waterfall##_owrx_wf_" + _this->name).c_str(), &_this->serverWaterfall)) {
-            config.edit().set("serverWaterfall", _this->serverWaterfall);
+            config.acquire(); config.conf["serverWaterfall"] = _this->serverWaterfall; config.release(true);
         }
         ImGui::EndDisabled();
 
@@ -653,7 +655,7 @@ private:
         if (ImGui::SliderInt(("##_owrx_buffer_" + _this->name).c_str(), &ms, BUFFER_MS_MIN, BUFFER_MS_MAX)) {
             _this->bufferMs = ms;
             if (_this->session) { _this->session->setBufferMs(ms); }
-            config.edit().set("bufferMs", ms);
+            config.acquire(); config.conf["bufferMs"] = ms; config.release(true);
         }
 
         ImGui::TextWrapped("Status: %s", _this->status.c_str());
