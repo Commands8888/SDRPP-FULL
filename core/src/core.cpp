@@ -52,15 +52,41 @@ namespace core {
         // Update IQ frontend input samplerate and get effective samplerate
         sigpath::iqFrontEnd.setSampleRate(samplerate);
         double effectiveSr  = sigpath::iqFrontEnd.getEffectiveSamplerate();
-        
-        // Reset zoom
-        gui::waterfall.setBandwidth(effectiveSr);
+        // A server-side waterfall may cover a wider profile than its live IQ
+        // stream. Keep that display span independent from the DSP sample rate.
+        const double displaySpan = sigpath::iqFrontEnd.displaySpanOverride();
+        const double waterfallSpan = (displaySpan > 0.0) ? displaySpan : effectiveSr;
+
+        gui::waterfall.setBandwidth(waterfallSpan);
         gui::waterfall.setViewOffset(0);
-        gui::waterfall.setViewBandwidth(effectiveSr);
+        gui::waterfall.setViewBandwidth(waterfallSpan);
         gui::mainWindow.setViewBandwidthSlider(1.0);
 
         // Debug logs
         flog::info("New DSP samplerate: {0} (source samplerate is {1})", effectiveSr, samplerate);
+    }
+
+    void setDisplaySpan(double spanHz) {
+        if (args["server"].b() || !std::isfinite(spanHz) || spanHz <= 0.0) { return; }
+        const bool changed = (spanHz != gui::waterfall.getBandwidth());
+        sigpath::iqFrontEnd.setDisplaySpanOverride(spanHz);
+        gui::waterfall.setBandwidth(spanHz);
+        gui::waterfall.setViewOffset(0.0);
+        gui::waterfall.setViewBandwidth(spanHz);
+        gui::mainWindow.setViewBandwidthSlider(1.0);
+        if (changed) { gui::waterfall.resetHistory(); }
+    }
+
+    void clearDisplaySpan() {
+        if (args["server"].b() || sigpath::iqFrontEnd.displaySpanOverride() == 0.0) { return; }
+        sigpath::iqFrontEnd.setDisplaySpanOverride(0.0);
+        const double effectiveSr = sigpath::iqFrontEnd.getEffectiveSamplerate();
+        const bool changed = (effectiveSr != gui::waterfall.getBandwidth());
+        gui::waterfall.setBandwidth(effectiveSr);
+        gui::waterfall.setViewOffset(0.0);
+        gui::waterfall.setViewBandwidth(effectiveSr);
+        gui::mainWindow.setViewBandwidthSlider(1.0);
+        if (changed) { gui::waterfall.resetHistory(); }
     }
 
     void setDisplayBandwidth(double bandwidth) {
