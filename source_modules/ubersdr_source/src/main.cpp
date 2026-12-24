@@ -93,22 +93,25 @@ public:
         if (core::args["server"].b()) { return; }
 
         {
-            auto configAccess = config.read();
-            std::string url, password, mode;
-            if (configAccess.tryGet("url", url)) { std::snprintf(urlBuf, sizeof urlBuf, "%s", url.c_str()); }
-            if (configAccess.tryGet("password", password)) { std::snprintf(passwordBuf, sizeof passwordBuf, "%s", password.c_str()); }
-            if (configAccess.tryGet("iqMode", mode)) { iqModeId = modeIndex(mode); }
-            int ms = bufferMs;
-            configAccess.tryGet("bufferMs", ms);
+            config.acquire();
+            const auto& configAccess = config.conf;
+            const std::string url = configAccess.value("url", std::string());
+            const std::string password = configAccess.value("password", std::string());
+            const std::string mode = configAccess.value("iqMode", std::string());
+            if (configAccess.contains("url")) { std::snprintf(urlBuf, sizeof urlBuf, "%s", url.c_str()); }
+            if (configAccess.contains("password")) { std::snprintf(passwordBuf, sizeof passwordBuf, "%s", password.c_str()); }
+            if (configAccess.contains("iqMode")) { iqModeId = modeIndex(mode); }
+            int ms = configAccess.value("bufferMs", bufferMs);
             bufferMs = std::clamp(ms, BUFFER_MS_MIN, BUFFER_MS_MAX);
-            configAccess.tryGet("serverWaterfall", serverWaterfall);
-            configAccess.tryGet("nearLossless", nearLossless);
+            serverWaterfall = configAccess.value("serverWaterfall", serverWaterfall);
+            nearLossless = configAccess.value("nearLossless", nearLossless);
             json recentJson = configAccess.value("recent", json::array());
             if (recentJson.is_array()) {
                 for (const auto& r : recentJson) {
                     if (r.is_string() && recent.size() < RECENT_MAX) { recent.push_back(r.get<std::string>()); }
                 }
             }
+            config.release();
         }
 
         provider.module = this;
@@ -122,8 +125,7 @@ public:
         handler.tuneHandler = tune;
         handler.uiTickHandler = uiTick;
         handler.stream = output.get();
-        handler.info.sourceInterface = SourceManager::SourceInterface::NetworkClient;
-        sigpath::sourceManager.registerSource("UberSDR", &handler);
+                sigpath::sourceManager.registerSource("UberSDR", &handler);
 
         remote::RemoteHandler remoteHandler;
         remoteHandler.kind = remote::RemoteKind::UberSDR;
@@ -227,7 +229,7 @@ private:
     void connectRemote(const remote::RemoteEntry& entry) {
         const std::string url = normaliseBaseUrl(entry.target.url());
         std::snprintf(urlBuf, sizeof urlBuf, "%s", url.c_str());
-        config.edit().set("url", url);
+        config.acquire(); config.conf["url"] = url; config.release(true);
         gui::mainWindow.setPlayState(true);
     }
 
@@ -677,9 +679,10 @@ private:
         recent.insert(recent.begin(), url);
         if (recent.size() > RECENT_MAX) { recent.resize(RECENT_MAX); }
         {
-            auto configAccess = config.edit();
-            configAccess.set("url", url);
-            configAccess.set("recent", recent);
+            config.acquire();
+            config.conf["url"] = url;
+            config.conf["recent"] = recent;
+            config.release(true);
         }
         if (auto target = remote::parseTarget(normaliseBaseUrl(url), "https")) {
             target->path.clear();
@@ -691,7 +694,7 @@ private:
 
     void switchMode(int id) {
         iqModeId = id;
-        config.edit().set("iqMode", std::string(kIqModes[id].key));
+        config.acquire(); config.conf["iqMode"] = std::string(kIqModes[id].key); config.release(true);
         if (primary && primary->mode() != kIqModes[id].key) { openPrimary(id); }
     }
 
@@ -708,7 +711,7 @@ private:
         ImGui::LeftLabel("Server");
         ImGui::FillWidth();
         if (ImGui::InputText(("##_ubersdr_url_" + _this->name).c_str(), _this->urlBuf, sizeof _this->urlBuf)) {
-            config.edit().set("url", std::string(_this->urlBuf));
+            config.acquire(); config.conf["url"] = std::string(_this->urlBuf); config.release(true);
         }
         if (!_this->recent.empty()) {
             ImGui::SetNextItemWidth(-1);
@@ -716,7 +719,7 @@ private:
                 for (const auto& r : _this->recent) {
                     if (ImGui::Selectable(r.c_str(), false)) {
                         std::snprintf(_this->urlBuf, sizeof _this->urlBuf, "%s", r.c_str());
-                        config.edit().set("url", r);
+                        config.acquire(); config.conf["url"] = r; config.release(true);
                     }
                 }
                 ImGui::EndCombo();
@@ -726,7 +729,7 @@ private:
         ImGui::FillWidth();
         if (ImGui::InputText(("##_ubersdr_password_" + _this->name).c_str(), _this->passwordBuf, sizeof _this->passwordBuf,
                              ImGuiInputTextFlags_Password)) {
-            config.edit().set("password", std::string(_this->passwordBuf));
+            config.acquire(); config.conf["password"] = std::string(_this->passwordBuf); config.release(true);
         }
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Stored in the module config as plain text"); }
         ImGui::EndDisabled();
@@ -752,7 +755,7 @@ private:
         ImGui::FillWidth();
         if (ImGui::Combo(("##_ubersdr_quality_" + _this->name).c_str(), &quality, "Near-lossless\0Lossless\0")) {
             _this->nearLossless = quality == 0;
-            config.edit().set("nearLossless", _this->nearLossless);
+            config.acquire(); config.conf["nearLossless"] = _this->nearLossless; config.release(true);
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("Near-lossless rounds the IQ about %d dB below the band noise.\n"
@@ -760,7 +763,7 @@ private:
                               "beside strong broadcast stations.", kNearLosslessMarginDb);
         }
         if (ImGui::Checkbox(("Server waterfall##_ubersdr_wf_" + _this->name).c_str(), &_this->serverWaterfall)) {
-            config.edit().set("serverWaterfall", _this->serverWaterfall);
+            config.acquire(); config.conf["serverWaterfall"] = _this->serverWaterfall; config.release(true);
         }
         ImGui::EndDisabled();
 
@@ -769,7 +772,7 @@ private:
         ImGui::FillWidth();
         if (ImGui::SliderInt(("##_ubersdr_buffer_" + _this->name).c_str(), &ms, BUFFER_MS_MIN, BUFFER_MS_MAX)) {
             _this->bufferMs = ms;
-            config.edit().set("bufferMs", ms);
+            config.acquire(); config.conf["bufferMs"] = ms; config.release(true);
         }
         if (playing && ms != _this->activeBufferMs) { ImGui::TextUnformatted("Buffer change applies on the next Play."); }
 
