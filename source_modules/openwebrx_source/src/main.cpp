@@ -18,6 +18,7 @@
 #include <core.h>
 #include <gui/gui.h>
 #include <gui/style.h>
+#include <gui/smgui.h>
 #include <gui/widgets/popup_dialog.h>
 #include <signal_path/signal_path.h>
 #include <signal_path/spectrum_provider.h>
@@ -492,7 +493,7 @@ private:
         auto add = [&in](const std::string& vfoName, const ImGui::WaterfallVFO* v) {
             if (!sigpath::vfoManager.isVFORouted(vfoName)) { in.passbands.emplace_back(v->lowerOffset, v->upperOffset); }
         };
-        if (const ImGui::WaterfallVFO* sel = gui::waterfall.getSelectedVFO()) { add(selectedVfo, sel); }
+        if (auto it = gui::waterfall.vfos.find(selectedVfo); it != gui::waterfall.vfos.end() && it->second) { add(selectedVfo, it->second); }
         for (auto const& [vfoName, v] : gui::waterfall.vfos) {
             if (vfoName != selectedVfo) { add(vfoName, v); }
         }
@@ -585,8 +586,8 @@ private:
             remote::openBrowser(remote::RemoteKind::OpenWebRX);
         }
         ImGui::BeginDisabled(playing);
-        ImGui::LeftLabel("Receiver");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("Receiver");
+        SmGui::FillWidth();
         if (ImGui::InputText(("##_owrx_url_" + _this->name).c_str(), _this->urlBuf, sizeof _this->urlBuf)) {
             config.acquire(); config.conf["url"] = std::string(_this->urlBuf); config.release(true);
         }
@@ -617,8 +618,8 @@ private:
             for (const auto& p : profiles) {
                 if (p.id == current) { currentName = p.name; }
             }
-            ImGui::LeftLabel("Profile");
-            ImGui::FillWidth();
+            SmGui::LeftLabel("Profile");
+            SmGui::FillWidth();
             if (ImGui::BeginCombo(("##_owrx_profile_" + _this->name).c_str(), currentName.c_str())) {
                 for (const auto& p : profiles) {
                     if (ImGui::Selectable(p.name.c_str(), p.id == current) && p.id != current) { _this->requestProfile(p.id); }
@@ -650,8 +651,8 @@ private:
         }
 
         int ms = _this->bufferMs;
-        ImGui::LeftLabel("Buffer (ms)");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("Buffer (ms)");
+        SmGui::FillWidth();
         if (ImGui::SliderInt(("##_owrx_buffer_" + _this->name).c_str(), &ms, BUFFER_MS_MIN, BUFFER_MS_MAX)) {
             _this->bufferMs = ms;
             if (_this->session) { _this->session->setBufferMs(ms); }
@@ -739,5 +740,6 @@ MOD_EXPORT void _END_() {
         if (entry.module.info == &_INFO_) { static_cast<OpenWebRxSourceModule*>(entry.instance)->shutdownReceiver(); }
     }
     owrx::Session::waitForShutdown();
-    config.shutdown();
+    config.disableAutoSave();
+    config.save();
 }
