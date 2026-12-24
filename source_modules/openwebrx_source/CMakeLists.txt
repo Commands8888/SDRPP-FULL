@@ -5,6 +5,7 @@ set(SRC src/main.cpp src/owrx_client.cpp src/owrx_session.cpp)
 
 include(${SDRPP_MODULE_CMAKE})
 
+target_link_libraries(openwebrx_source PRIVATE Threads::Threads)
 target_include_directories(openwebrx_source PRIVATE "src/")
 
 # Decoder and message tests (no network), plus a live smoke run with

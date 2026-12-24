@@ -654,6 +654,10 @@ struct KiwiSDRSourceModule : public ModuleManager::Instance {
         // Core takes the provider away when it reports unavailable.
         if (providerRegistered && sigpath::iqFrontEnd.spectrumProvider() != &provider) {
             providerRegistered = false;
+            // The core has withdrawn the remote waterfall (for example after
+            // its frame watchdog expired). Retire only W/F; the Kiwi SND audio
+            // stream remains connected and continues to feed the radio.
+            wfClient.stop("server waterfall provider retired");
         }
         // Stopped or switched off: this source withdraws the provider. A
         // waterfall that fails mid-session is left to core, which falls back

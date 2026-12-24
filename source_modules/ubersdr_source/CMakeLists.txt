@@ -5,6 +5,7 @@ set(SRC src/main.cpp src/ubersdr_client.cpp src/ubersdr_session.cpp)
 
 include(${SDRPP_MODULE_CMAKE})
 
+target_link_libraries(ubersdr_source PRIVATE Threads::Threads)
 target_include_directories(ubersdr_source PRIVATE "src/")
 
 # Parser tests for the spectrum socket (no network). Like core's tests they
