@@ -1,4 +1,5 @@
 #include <gui/menus/source.h>
+#include <gui/remote/browser.h>
 #include <imgui.h>
 #include <gui/gui.h>
 #include <core.h>
@@ -298,6 +299,10 @@ namespace sourcemenu {
 
         if (running) { style::endDisabled(); }
 
+        if (ImGui::Button("Browse remote receivers##sdrpp_remote_browser", ImVec2(itemWidth, 0.0f))) {
+            remote::openBrowser();
+        }
+
         sigpath::sourceManager.showSelectedMenu();
 
         if (ImGui::Checkbox("IQ Correction##_sdrpp_iq_corr", &iqCorrection)) {
@@ -378,4 +383,8 @@ namespace sourcemenu {
             if (running) { style::endDisabled(); }
         }
     }
+    std::string selectedSourceName() {
+        return selectedSource;
+    }
+
 }
