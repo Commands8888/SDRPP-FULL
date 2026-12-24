@@ -290,6 +290,12 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["moduleInstances"]["HydraSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["KiwiSDR Source"]["module"] = "kiwisdr_source";
     defConfig["moduleInstances"]["KiwiSDR Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["SpyServer VFO+FFT"]["module"] = "spyserver_vfo_source";
+    defConfig["moduleInstances"]["SpyServer VFO+FFT"]["enabled"] = true;
+    defConfig["moduleInstances"]["OpenWebRX+ Source"]["module"] = "openwebrx_source";
+    defConfig["moduleInstances"]["OpenWebRX+ Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["UberSDR Source"]["module"] = "ubersdr_source";
+    defConfig["moduleInstances"]["UberSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["LimeSDR Source"]["module"] = "limesdr_source";
     defConfig["moduleInstances"]["LimeSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["Network Source"]["module"] = "network_source";
@@ -382,6 +388,10 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["network"]["proxyPassword"] = "";
     defConfig["network"]["noProxy"] = "";
 
+    // One-time migration adds the remote source instances to older configs,
+    // but respects a user who later removes one from Module Manager.
+    defConfig["remoteReceiverModulesInitialized"] = false;
+
 #ifdef __ANDROID__
     defConfig["lockMenuOrder"] = true;
 #else
@@ -468,6 +478,8 @@ int sdrpp_main(int argc, char* argv[]) {
     core::configManager.conf["modules"][modCount++] = "spyserver_source.so";
     core::configManager.conf["modules"][modCount++] = "spyserver_vfo_source.so";
     core::configManager.conf["modules"][modCount++] = "kiwisdr_source.so";
+    core::configManager.conf["modules"][modCount++] = "openwebrx_source.so";
+    core::configManager.conf["modules"][modCount++] = "ubersdr_source.so";
 
     core::configManager.conf["modules"][modCount++] = "network_sink.so";
     core::configManager.conf["modules"][modCount++] = "audio_sink.so";
@@ -522,6 +534,17 @@ int sdrpp_main(int argc, char* argv[]) {
         newMod["module"] = mod;
         newMod["enabled"] = true;
         core::configManager.conf["moduleInstances"][_name] = newMod;
+    }
+
+    if (!core::configManager.conf.value("remoteReceiverModulesInitialized", false)) {
+        for (const char* instanceName : {
+                 "SpyServer VFO+FFT", "OpenWebRX+ Source", "UberSDR Source" }) {
+            if (!core::configManager.conf["moduleInstances"].contains(instanceName)) {
+                core::configManager.conf["moduleInstances"][instanceName] =
+                    defConfig["moduleInstances"][instanceName];
+            }
+        }
+        core::configManager.conf["remoteReceiverModulesInitialized"] = true;
     }
 
     // Load UI scale factor; detected scale is not known yet (backend not initialized),
