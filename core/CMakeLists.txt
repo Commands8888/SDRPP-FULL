@@ -173,3 +173,12 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Linux|FreeBSD")
     set_target_properties(sdrpp_core PROPERTIES OUTPUT_NAME "sdrpp_full_core")
 endif ()
 install(TARGETS sdrpp_core DESTINATION lib)
+
+# Focused, dependency-light regression tests for remote spectrum and IQ helpers.
+option(SDRPP_BUILD_CORE_TESTS "Build SDR++ FULL core unit tests" OFF)
+if (SDRPP_BUILD_CORE_TESTS)
+    enable_testing()
+    add_executable(spectrum_frame_tests tests/spectrum_frame_tests.cpp)
+    target_include_directories(spectrum_frame_tests PRIVATE "src/")
+    add_test(NAME spectrum_frame_tests COMMAND spectrum_frame_tests)
+endif ()
