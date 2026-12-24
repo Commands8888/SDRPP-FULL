@@ -9,6 +9,9 @@
 #include "../dsp/sink/handler_sink.h"
 #include "../dsp/math/conjugate.h"
 #include <fftw3.h>
+#include "spectrum_provider.h"
+#include "spectrum_frame.h"
+#include <utils/event.h>
 
 class IQFrontEnd {
 public:
@@ -34,6 +37,27 @@ public:
     void setDecimation(int ratio);
     void setInvertIQ(bool enabled);
     void setDCBlocking(bool enabled);
+
+    // A remote server may provide its own waterfall spectrum. The local FFT
+    // branch is stopped while a provider is active and restored on removal.
+    void setSpectrumProvider(SpectrumProvider* provider);
+    SpectrumProvider* spectrumProvider() const { return _spectrumProvider; }
+    bool pushSpectrum(SpectrumFrame&& frame) { return _spectrumQueue.push(std::move(frame)); }
+    bool pushSpectrum(SpectrumFrame&& frame, const std::atomic<bool>& accepting) {
+        return _spectrumQueue.push(std::move(frame), &accepting);
+    }
+    bool popSpectrum(SpectrumFrame& out, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        return _spectrumQueue.pop(out, now);
+    }
+    uint64_t droppedSpectrumFrames() const { return _spectrumQueue.dropped(); }
+    void setDisplaySpanOverride(double spanHz) { _displaySpan = spanHz; }
+    double displaySpanOverride() const { return _displaySpan; }
+    void setNarrowIQ(bool narrow, double offset = 0.0, double width = 0.0);
+    bool isIQNarrow() const { return _narrowIQ; }
+    double narrowIQOffset() const { return _narrowIQOffset; }
+    double narrowIQWidth() const { return _narrowIQWidth; }
+    Event<bool> onNarrowIQChanged;
+
 
     // Runtime insertion of external blocks (e.g. wideband noise reduction)
     // into the pre-processing chain, ahead of the FFT and all VFOs.
@@ -106,6 +130,14 @@ protected:
     void (*_releaseFFTBuffer)(void* ctx);
     void* _fftCtx;
     bool _externalFFTMode = false;
+    SpectrumProvider* _spectrumProvider = nullptr;
+    SpectrumQueue _spectrumQueue;
+    double _displaySpan = 0.0;
+    bool _narrowIQ = false;
+    double _narrowIQOffset = 0.0;
+    double _narrowIQWidth = 0.0;
+    bool _running = false;
+
 
     // Processing data
     int _nzFFTSize;
