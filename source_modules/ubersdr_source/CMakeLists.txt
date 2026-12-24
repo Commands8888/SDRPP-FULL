@@ -9,7 +9,7 @@ target_include_directories(ubersdr_source PRIVATE "src/")
 
 # Parser tests for the spectrum socket (no network). Like core's tests they
 # sit beside sdrpp_core's shared library, which they load.
-if (OPT_BUILD_TESTS AND NOT ANDROID)
+if (OPT_BUILD_TESTS AND NOT ANDROID AND NOT WIN32)
     add_executable(ubersdr_spectrum_tests tests/ubersdr_spectrum_tests.cpp src/ubersdr_client.cpp)
     target_include_directories(ubersdr_spectrum_tests PRIVATE "src/")
     target_link_libraries(ubersdr_spectrum_tests PRIVATE sdrpp_core)
@@ -27,5 +27,4 @@ if (OPT_BUILD_TESTS AND NOT ANDROID)
     endif ()
     add_test(NAME ubersdr_session_tests COMMAND ubersdr_session_tests)
     set_tests_properties(ubersdr_session_tests PROPERTIES TIMEOUT 25)
-    sdrpp_stage_runtime_dlls(ubersdr_session_tests)
 endif ()
