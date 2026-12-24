@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <atomic>
+#include <cstring>
 #include "frequency_xlator.h"
 #include "../multirate/rational_resampler.h"
 
@@ -69,6 +72,9 @@ namespace dsp::channel {
             }
         }
 
+        void setMuted(bool muted) { _muted.store(muted, std::memory_order_release); }
+        void muteFor(int inputSamples) { _muteSamples.store((std::max)(0, inputSamples), std::memory_order_release); }
+
         void setOffset(double offset) {
             assert(base_type::_block_init);
             std::lock_guard<std::recursive_mutex> lck(base_type::ctrlMtx);
@@ -87,14 +93,20 @@ namespace dsp::channel {
         }
 
         inline int process(int count, const complex_t* in, complex_t* out) {
+            const int inputCount = count;
             xlator.process(count, in, out);
             if (!filterNeeded) {
-                return resamp.process(count, out, out);
+                count = resamp.process(count, out, out);
             }
-            count = resamp.process(count, out, out);
-            {
-                std::lock_guard<std::mutex> lck(filterMtx);
-                filter.process(count, out, out);
+            else {
+                count = resamp.process(count, out, out);
+                {
+                    std::lock_guard<std::mutex> lck(filterMtx);
+                    filter.process(count, out, out);
+                }
+            }
+            if (consumeMute(inputCount) && count > 0) {
+                std::memset(out, 0, (size_t)count * sizeof(complex_t));
             }
             return count;
         }
@@ -131,6 +143,17 @@ namespace dsp::channel {
         double _bandwidth;
         double _offset;
 
+        bool consumeMute(int inputCount) {
+            int left = _muteSamples.load(std::memory_order_acquire);
+            while (left > 0) {
+                const int next = (std::max)(0, left - inputCount);
+                if (_muteSamples.compare_exchange_weak(left, next, std::memory_order_acq_rel)) { return true; }
+            }
+            return _muted.load(std::memory_order_acquire);
+        }
+
+        std::atomic<bool> _muted{false};
+        std::atomic<int> _muteSamples{0};
         std::mutex filterMtx;
     };
 }
