@@ -1,4 +1,5 @@
 #include <gui/main_window.h>
+#include <gui/remote/browser.h>
 #include <gui/gui.h>
 #include "imgui.h"
 #include <imgui_internal.h>
@@ -958,6 +959,7 @@ void MainWindow::draw() {
     }
 #endif
 
+    remote::drawBrowser();
     ImGui::End();
 
     if (showCredits) {
