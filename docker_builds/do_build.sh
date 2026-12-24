@@ -92,6 +92,8 @@ bash scripts/test_rtl_async_teardown.sh \
     deps/build-default-Release/dep_librtlsdr-prefix/src/dep_librtlsdr
 cd build
 make VERBOSE=1 -j"$(nproc)"
+# Standalone DSP checks for the Radio five-band audio equalizer.
+bash ../scripts/test_audio_equalizer.sh
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
     # Run while this build container is alive, before packaging/upload.
     bash ../scripts/test_radio_gui_modes.sh "$PWD"
