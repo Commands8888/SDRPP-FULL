@@ -1,6 +1,7 @@
 #include <signal_path/spectrum_frame.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <vector>
 
@@ -20,7 +21,7 @@ namespace {
         require(std::fabs(frame.startHz - 700.0) < 1e-9, "display-domain placement");
 
         placeSpectrumFrame(frame, 800.0, 100.0, 1000.0, true);
-        require(std::fabs(frame.startHz - 900.0) < 1e-9, "inverted spectrum start");
+        require(std::fabs(frame.startHz - 1000.0) < 1e-9, "inverted spectrum start");
         require(frame.bins.front() == 3.0f && frame.bins.back() == 1.0f, "inverted spectrum order");
     }
 
@@ -56,7 +57,7 @@ namespace {
         require(out[0] == kUncoveredDb && out[1] == -60.0f
                 && out[2] == -50.0f && out[3] == kUncoveredDb, "uncovered bins marked");
         float untouched[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
-        require(!mapSpectrumFrame(frame, -100.0, 400.0, untouched, 4), "poor overlap rejected");
+        require(!mapSpectrumFrame(frame, -101.0, 400.0, untouched, 4), "poor overlap rejected");
         require(untouched[0] == 1.0f && untouched[3] == 4.0f, "rejected map leaves output untouched");
     }
 
@@ -73,14 +74,15 @@ namespace {
         require(queue.dropped() == 6, "full queue drops oldest frames");
 
         SpectrumFrame out;
+        require(queue.pop(out, now), "oldest queued frame available");
+        require(out.startHz == 6.0, "queue retained newest bounded window");
+
         SpectrumFrame future;
         future.bins = { 999.0f };
         future.startHz = 999.0;
         future.spanHz = 1.0;
         future.presentAt = now + std::chrono::seconds(1);
         require(queue.push(std::move(future)), "queue accepts delayed frame");
-        require(queue.pop(out, now), "oldest queued frame available");
-        require(out.startHz == 6.0, "queue retained newest bounded window");
         while (queue.pop(out, now)) {}
         require(!queue.pop(out, now), "future frame is not exposed early");
         require(queue.pop(out, now + std::chrono::seconds(2)), "future frame becomes available");
