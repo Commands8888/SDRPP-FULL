@@ -37,6 +37,7 @@ public:
 
     void setInput(dsp::stream<dsp::complex_t>* in);
     void setSampleRate(double sampleRate);
+    void setSampleRate(double sampleRate, bool discardQueuedIq);
     inline double getSampleRate() { return _sampleRate / _decimRatio; }
 
     void setBuffering(bool enabled);
@@ -95,7 +96,7 @@ public:
 
 protected:
     static void handler(dsp::complex_t* data, int count, void* ctx);
-    void updateFFTPath(bool updateWaterfall = false);
+    void updateFFTPath(bool updateWaterfall = false, int newFFTSize = -1);
     void genFFTWindow(float* buf, int size);
 
     static inline double genDCBlockRate(double sampleRate) {
@@ -148,6 +149,7 @@ protected:
     double _narrowIQOffset = 0.0;
     double _narrowIQWidth = 0.0;
     bool _running = false;
+    int _pendingFFTSize = -1;
 
 
     // Processing data
