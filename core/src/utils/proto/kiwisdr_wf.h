@@ -88,8 +88,10 @@ public:
     // passes. True when the waterfall is usable. cancel aborts the wait.
     bool waitReady(std::chrono::milliseconds timeout, const std::function<bool()>& cancel);
 
-    // wf_setup arrived with waterfall channels, and the connection is up.
-    bool available() const { return m_ready.load() && !m_failed.load(); }
+    // wf_setup arrived with waterfall channels, and fresh frames are still
+    // arriving. The timeout allows the slowest supported wf_speed plus jitter.
+    static constexpr auto kFrameTimeout = std::chrono::seconds(10);
+    bool available() const;
     // Why the waterfall is not available; empty while it is or before the
     // connection was tried.
     std::string unavailableReason() const;
