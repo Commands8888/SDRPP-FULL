@@ -51,6 +51,13 @@ namespace remote {
 
     namespace {
 
+        // SDR++ FULL builds ImGui without IMGUI_DEFINE_MATH_OPERATORS.
+        // Keep the few vector operations needed by this browser local to this
+        // translation unit rather than enabling operators globally.
+        ImVec2 vecAdd(const ImVec2& a, const ImVec2& b) { return ImVec2(a.x + b.x, a.y + b.y); }
+        ImVec2 vecSub(const ImVec2& a, const ImVec2& b) { return ImVec2(a.x - b.x, a.y - b.y); }
+        ImVec2 vecScale(const ImVec2& v, float scale) { return ImVec2(v.x * scale, v.y * scale); }
+
         bool shouldUseFullscreenPopup(ImVec2 displaySize) {
             const float fontSize = ImGui::GetFontSize();
             return displaySize.x < fontSize * 56.0f || displaySize.y < fontSize * 36.0f;
@@ -389,8 +396,8 @@ namespace remote {
         const bool fullscreenPopup = false;
 #endif
         const bool locked = fullscreenPopup || (desktopPopup && m_maximized);
-        const ImVec2 popupPos = locked ? ImVec2(0.0f, 0.0f) : displaySize * 0.125f;
-        const ImVec2 popupSize = locked ? displaySize : displaySize * 0.75f;
+        const ImVec2 popupPos = locked ? ImVec2(0.0f, 0.0f) : vecScale(displaySize, 0.125f);
+        const ImVec2 popupSize = locked ? displaySize : vecScale(displaySize, 0.75f);
         ImGuiWindowFlags flags = 0;
         if (!desktopPopup) { flags |= ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings; }
         if (locked) { flags |= ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove; }
@@ -529,20 +536,20 @@ namespace remote {
             dl->AddCircle(c, r, outline, 12, thickness);
             break;
         case RemoteKind::UberSDR: {
-            const ImVec2 p[4] = { c + ImVec2(0, -r * 1.2f), c + ImVec2(r * 1.2f, 0), c + ImVec2(0, r * 1.2f), c + ImVec2(-r * 1.2f, 0) };
+            const ImVec2 p[4] = { vecAdd(c, ImVec2(0, -r * 1.2f)), vecAdd(c, ImVec2(r * 1.2f, 0)), vecAdd(c, ImVec2(0, r * 1.2f)), vecAdd(c, ImVec2(-r * 1.2f, 0)) };
             dl->AddQuadFilled(p[0], p[1], p[2], p[3], fill);
             dl->AddQuad(p[0], p[1], p[2], p[3], outline, thickness);
             break;
         }
         case RemoteKind::SpyServer: {
-            const ImVec2 a = c + ImVec2(0, -r * 1.2f), b = c + ImVec2(r * 1.1f, r * 0.9f), d = c + ImVec2(-r * 1.1f, r * 0.9f);
+            const ImVec2 a = vecAdd(c, ImVec2(0, -r * 1.2f)), b = vecAdd(c, ImVec2(r * 1.1f, r * 0.9f)), d = vecAdd(c, ImVec2(-r * 1.1f, r * 0.9f));
             dl->AddTriangleFilled(a, b, d, fill);
             dl->AddTriangle(a, b, d, outline, thickness);
             break;
         }
         case RemoteKind::OpenWebRX:
-            dl->AddRectFilled(c - ImVec2(r, r) * 0.9f, c + ImVec2(r, r) * 0.9f, fill);
-            dl->AddRect(c - ImVec2(r, r) * 0.9f, c + ImVec2(r, r) * 0.9f, outline, 0.0f, 0, thickness);
+            dl->AddRectFilled(vecSub(c, vecScale(ImVec2(r, r), 0.9f)), vecAdd(c, vecScale(ImVec2(r, r), 0.9f)), fill);
+            dl->AddRect(vecSub(c, vecScale(ImVec2(r, r), 0.9f)), vecAdd(c, vecScale(ImVec2(r, r), 0.9f)), outline, 0.0f, 0, thickness);
             break;
         default:
             dl->AddNgonFilled(c, r, fill, 6);
@@ -560,7 +567,7 @@ namespace remote {
 #else
         const float half = sz / 2.0f;
 #endif
-        const ImVec2 rel = screenPos - m_geoMap.recentCanvasPos;
+        const ImVec2 rel = vecSub(screenPos, m_geoMap.recentCanvasPos);
         // Topmost (last drawn) first.
         for (int i = (int)m_groups.size() - 1; i >= 0; i--) {
             const auto& g = m_groups[i];
@@ -588,7 +595,7 @@ namespace remote {
             const int lead = groupLead(g);
             if (lead < 0) { continue; }
             const RemoteEntry& e = m_entries[lead];
-            const ImVec2 c = m_geoMap.recentCanvasPos + m_geoMap.recentMapToScreen(*g.cart);
+            const ImVec2 c = vecAdd(m_geoMap.recentCanvasPos, m_geoMap.recentMapToScreen(*g.cart));
             const bool selected = g.key == m_selectedGroup;
             const ImU32 outline = selected ? IM_COL32(255, 255, 0, 255) : (e.favourite ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 255));
             drawMarkerShape(dl, e.kind, c, r, stateColor(e), outline, selected ? 2.5f : 1.0f);
@@ -596,7 +603,7 @@ namespace remote {
             if (g.members.size() > 1) {
                 int visibleMembers = 0;
                 for (int m : g.members) { visibleMembers += entryVisible(m_entries[m]) ? 1 : 0; }
-                if (visibleMembers > 1) { dl->AddCircleFilled(c + ImVec2(r, -r), r * 0.35f, IM_COL32(255, 255, 255, 255), 8); }
+                if (visibleMembers > 1) { dl->AddCircleFilled(vecAdd(c, ImVec2(r, -r)), r * 0.35f, IM_COL32(255, 255, 255, 255), 8); }
             }
 #ifndef __ANDROID__
             if (windowHovered && std::fabs(mousePos.x - c.x) <= r && std::fabs(mousePos.y - c.y) <= r) { hovered = gi; }
