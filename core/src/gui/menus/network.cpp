@@ -35,7 +35,7 @@ namespace networkmenu {
             net::proxy::Config cfg;
             cfg.mode = selectedMode();
             cfg.url = url;
-            cfg.username = username;
+            cfg.user = username;
             cfg.password = password;
             cfg.noProxy = noProxy;
             net::proxy::setConfig(cfg);
@@ -45,13 +45,13 @@ namespace networkmenu {
             core::configManager.acquire();
             core::configManager.conf["network"]["proxyMode"] = net::proxy::modeName(cfg.mode);
             core::configManager.conf["network"]["proxyUrl"] = cfg.url;
-            core::configManager.conf["network"]["proxyUser"] = cfg.username;
+            core::configManager.conf["network"]["proxyUser"] = cfg.user;
             core::configManager.conf["network"]["proxyPassword"] = cfg.password;
             core::configManager.conf["network"]["noProxy"] = cfg.noProxy;
             core::configManager.release(true);
 
             copyTo(url, sizeof(url), cfg.url);
-            copyTo(username, sizeof(username), cfg.username);
+            copyTo(username, sizeof(username), cfg.user);
             copyTo(password, sizeof(password), cfg.password);
             copyTo(noProxy, sizeof(noProxy), cfg.noProxy);
             inEffect = net::proxy::effective().description;
@@ -74,7 +74,7 @@ namespace networkmenu {
         default: modeId = 0; break;
         }
         copyTo(url, sizeof(url), cfg.url);
-        copyTo(username, sizeof(username), cfg.username);
+        copyTo(username, sizeof(username), cfg.user);
         copyTo(password, sizeof(password), cfg.password);
         copyTo(noProxy, sizeof(noProxy), cfg.noProxy);
         inEffect = net::proxy::effective().description;
