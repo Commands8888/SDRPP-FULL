@@ -7,6 +7,10 @@
 #include <core.h>
 #include <gui/style.h>
 #include <config.h>
+#include <gui/remote/browser.h>
+#include <gui/remote/registry.h>
+#include <gui/remote/recent.h>
+#include <gui/menus/source.h>
 #include <gui/widgets/stepped_slider.h>
 #include <gui/smgui.h>
 #include <thread>
@@ -107,11 +111,52 @@ public:
         loadRecentServers();
 
         sigpath::sourceManager.registerSource("SpyServer VFO+FFT", &handler);
+
+        if (!core::args["server"].b()) {
+            remote::RemoteHandler remoteHandler;
+            remoteHandler.kind = remote::RemoteKind::SpyServer;
+            remoteHandler.sourceName = "SpyServer VFO+FFT";
+            remoteHandler.supportsTls = false;
+            remoteHandler.probe = [](const remote::RemoteEntry& entry, const std::atomic<bool>& cancel) {
+                remote::ProbeResult result;
+                if (cancel.load()) { result.reason = "cancelled"; return result; }
+                dsp::stream<dsp::complex_t> sink;
+                const auto started = std::chrono::steady_clock::now();
+                auto testClient = spyservervfo::connect(entry.target.host, (uint16_t)entry.target.port, &sink, nullptr, nullptr);
+                if (!testClient || !testClient->waitForDevInfo(3000)) {
+                    result.reason = "no SpyServer device information";
+                    if (testClient) { testClient->close(); }
+                    return result;
+                }
+                result.ok = !cancel.load();
+                result.rttMs = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+                result.negotiated.emplace_back("Protocol", "SpyServer DEVICE_INFO received");
+                result.negotiated.emplace_back("Device serial", std::to_string(testClient->devInfo.DeviceSerial));
+                testClient->close();
+                if (cancel.load()) { result.ok = false; result.reason = "cancelled"; }
+                return result;
+            };
+            remoteHandler.connect = [this](const remote::RemoteEntry& entry) { connectRemote(entry); };
+            sigpath::remoteRegistry.registerHandler(remoteHandler);
+        }
     }
 
     ~SpyServerVFOSourceModule() {
+        if (!core::args["server"].b()) { sigpath::remoteRegistry.unregisterHandler(remote::RemoteKind::SpyServer); }
         stop(this);
         sigpath::sourceManager.unregisterSource("SpyServer VFO+FFT");
+    }
+
+    void connectRemote(const remote::RemoteEntry& entry) {
+        if (client) { client->close(); client.reset(); }
+        std::snprintf(hostname, sizeof(hostname), "%s", entry.target.host.c_str());
+        port = entry.target.port;
+        svfoConfig.acquire();
+        svfoConfig.conf["hostname"] = hostname;
+        svfoConfig.conf["port"] = port;
+        svfoConfig.release(true);
+        tryConnect();
     }
 
     void postInit() {}
@@ -518,6 +563,10 @@ private:
 
         bool connected = (_this->client && _this->client->isOpen());
         gui::mainWindow.playButtonLocked = !connected;
+
+        if (ImGui::Button("Browse...##_spyserver_vfo_browse")) {
+            remote::openBrowser(remote::RemoteKind::SpyServer);
+        }
 
         if (connected) { SmGui::BeginDisabled(); }
 
