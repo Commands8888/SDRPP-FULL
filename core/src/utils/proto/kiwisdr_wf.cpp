@@ -150,7 +150,7 @@ bool KiwiWaterfallClient::available() const {
     if (!m_ready.load(std::memory_order_acquire) || m_failed.load(std::memory_order_acquire)) { return false; }
     const auto ticks = m_lastFrame.load(std::memory_order_acquire);
     if (ticks == 0) { return false; }
-    const Clock::time_point lastFrame(Clock::duration(ticks));
+    const Clock::time_point lastFrame{Clock::duration(ticks)};
     return Clock::now() - lastFrame < kFrameTimeout;
 }
 
