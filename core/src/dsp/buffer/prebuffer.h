@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -322,7 +323,7 @@ namespace dsp::buffer {
             }
 
             int run() override {
-                const int count = base_type::_in->read();
+                const int count = this->_in->read();
                 if (count < 0) { return -1; }
 
                 const uint64_t blockStart = samplesOut;
@@ -345,8 +346,8 @@ namespace dsp::buffer {
                     catch (...) { /* A marker must never terminate the DSP worker. */ }
                 }
 
-                memcpy(_out->writeBuf, base_type::_in->readBuf, (size_t)count * sizeof(T));
-                base_type::_in->flush();
+                std::memcpy(_out->writeBuf, this->_in->readBuf, (size_t)count * sizeof(T));
+                this->_in->flush();
                 if (!_out->swap(count)) { return -1; }
                 samplesOut = blockEnd;
                 return count;
