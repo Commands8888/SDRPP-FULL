@@ -1,4 +1,5 @@
 #include <utils/gzip.h>
+#include <algorithm>
 
 #include <limits>
 #include <zlib.h>
