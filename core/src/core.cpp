@@ -417,7 +417,7 @@ int sdrpp_main(int argc, char* argv[]) {
         net::proxy::Config proxy;
         proxy.mode = net::proxy::modeFromName(network.value("proxyMode", std::string("system")));
         proxy.url = network.value("proxyUrl", std::string());
-        proxy.username = network.value("proxyUser", std::string());
+        proxy.user = network.value("proxyUser", std::string());
         proxy.password = network.value("proxyPassword", std::string());
         proxy.noProxy = network.value("noProxy", std::string());
         core::configManager.release();
