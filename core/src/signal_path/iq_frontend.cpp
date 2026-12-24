@@ -83,7 +83,7 @@ void IQFrontEnd::setSampleRate(double sampleRate) {
     effectiveSr = _sampleRate / _decimRatio;
     dcBlock.setRate(genDCBlockRate(effectiveSr));
     for (auto& [name, vfo] : vfos) {
-        vfo->setInSamplerate(effectiveSr);
+        if (!isVFORouted(name)) { vfo->setInSamplerate(effectiveSr); }
     }
 
     // Reconfigure the FFT
@@ -189,7 +189,7 @@ void IQFrontEnd::removeVFO(std::string name) {
     // Stop the VFO
     vfo->stop();
 
-    unbindIQStream(vfoIn);
+    if (routedVFOs.erase(name) == 0) { unbindIQStream(vfoIn); }
     vfoStreams.erase(name);
     vfos.erase(name);
 
@@ -216,7 +216,6 @@ void IQFrontEnd::setSpectrumProvider(SpectrumProvider* provider) {
         SpectrumProvider* previous = _spectrumProvider;
         _spectrumProvider = nullptr;
         try {
-            updateFFTPath(true);
             split.bindStream(&fftIn);
         }
         catch (...) {
@@ -239,6 +238,32 @@ void IQFrontEnd::setNarrowIQ(bool narrow, double offset, double width) {
     if (narrow == _narrowIQ) { return; }
     _narrowIQ = narrow;
     onNarrowIQChanged.emit(narrow);
+}
+
+bool IQFrontEnd::routeVFOInput(const std::string& name, dsp::stream<dsp::complex_t>* input, double sampleRate) {
+    auto it = vfos.find(name);
+    if (it == vfos.end()) { return false; }
+
+    dsp::channel::RxVFO* vfo = it->second;
+    dsp::stream<dsp::complex_t>* ownInput = vfoStreams[name];
+    const bool routed = isVFORouted(name);
+
+    if (input) {
+        // Detach the normal splitter branch before replacing the VFO input:
+        // an unconsumed branch would otherwise back-pressure the splitter.
+        if (!routed) { unbindIQStream(ownInput); }
+        vfo->setInput(input);
+        vfo->setInSamplerate(sampleRate);
+        routedVFOs[name] = sampleRate;
+    }
+    else {
+        if (!routed) { return true; }
+        vfo->setInput(ownInput);
+        vfo->setInSamplerate(effectiveSr);
+        routedVFOs.erase(name);
+        bindIQStream(ownInput);
+    }
+    return true;
 }
 
 void IQFrontEnd::setFFTSize(int size) {
