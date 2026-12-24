@@ -54,9 +54,13 @@ namespace weblink {
 
     std::string pageUrl(const std::string& scheme, const std::string& host, int port) {
         if (scheme != "http" && scheme != "https") { return {}; }
-        if (!validHost(host) || port < 1 || port > 65535) { return {}; }
+        std::string urlHost = host;
+        if (urlHost.find(':') != std::string::npos && (urlHost.empty() || urlHost.front() != '[')) {
+            urlHost = "[" + urlHost + "]";
+        }
+        if (!validHost(urlHost) || port < 1 || port > 65535) { return {}; }
         const int defaultPort = scheme == "https" ? 443 : 80;
-        std::string url = scheme + "://" + host;
+        std::string url = scheme + "://" + urlHost;
         if (port != defaultPort) { url += ":" + std::to_string(port); }
         return url + "/";
     }

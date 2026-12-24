@@ -46,6 +46,14 @@ namespace remote {
             if (scheme == "http" || scheme == "ws") { return 80; }
             return 0;
         }
+
+        std::string formatHost(const std::string& host) {
+            if (host.find(':') != std::string::npos && (host.empty() || host.front() != '[')) {
+                return "[" + host + "]";
+            }
+            return host;
+        }
+
     }
 
     const char* kindName(RemoteKind kind) { return info(kind).name; }
@@ -61,14 +69,14 @@ namespace remote {
 
     std::string RemoteTarget::url() const {
         std::string out = scheme.empty() ? std::string("http") : scheme;
-        out += "://" + host;
+        out += "://" + formatHost(host);
         if (port > 0 && port != defaultPort(out.substr(0, out.find(':')))) { out += ":" + std::to_string(port); }
         out += path.empty() ? std::string("/") : path;
         return out;
     }
 
     std::string RemoteTarget::hostPort() const {
-        return host + ":" + std::to_string(port);
+        return formatHost(host) + ":" + std::to_string(port);
     }
 
     std::string RemoteTarget::hostKey() const {
@@ -101,16 +109,34 @@ namespace remote {
         // user:pass@ is never part of a directory URL; drop it.
         const size_t at = authority.rfind('@');
         if (at != std::string::npos) { authority = authority.substr(at + 1); }
-        const size_t colon = authority.rfind(':');
         t.port = defaultPort(t.scheme);
-        if (colon != std::string::npos && authority.find(']') == std::string::npos) {
-            const std::string portStr = authority.substr(colon + 1);
-            authority = authority.substr(0, colon);
-            if (!portStr.empty()) {
-                char* end = nullptr;
-                const long p = std::strtol(portStr.c_str(), &end, 10);
-                if (!end || *end || p <= 0 || p > 65535) { return std::nullopt; }
-                t.port = (int)p;
+
+        auto parsePort = [&t](const std::string& portStr) {
+            if (portStr.empty()) { return false; }
+            char* end = nullptr;
+            const long p = std::strtol(portStr.c_str(), &end, 10);
+            if (!end || end == portStr.c_str() || *end || p <= 0 || p > 65535) { return false; }
+            t.port = (int)p;
+            return true;
+        };
+
+        if (!authority.empty() && authority.front() == '[') {
+            // IPv6 literals must be bracketed in URLs. Keep the stored host
+            // unbracketed for getaddrinfo(), and format it when rebuilding URLs.
+            const size_t close = authority.find(']');
+            if (close == std::string::npos || close == 1) { return std::nullopt; }
+            const std::string suffix = authority.substr(close + 1);
+            if (!suffix.empty()) {
+                if (suffix.front() != ':' || !parsePort(suffix.substr(1))) { return std::nullopt; }
+            }
+            authority = authority.substr(1, close - 1);
+        }
+        else {
+            const size_t colon = authority.rfind(':');
+            if (colon != std::string::npos) {
+                // Reject ambiguous unbracketed IPv6 literals.
+                if (authority.find(':') != colon || !parsePort(authority.substr(colon + 1))) { return std::nullopt; }
+                authority = authority.substr(0, colon);
             }
         }
         if (authority.empty()) { return std::nullopt; }
