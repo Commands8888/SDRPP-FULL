@@ -97,9 +97,11 @@ namespace weblink {
             flog::warn("Not opening an unsafe URL in the browser");
             return false;
         }
-        State expected = g_state.load();
-        if (expected == State::Opening) { return false; }
-        if (!g_state.compare_exchange_strong(expected, State::Opening)) { return false; }
+        State expected = g_state.load(std::memory_order_acquire);
+        for (;;) {
+            if (expected == State::Opening) { return false; }
+            if (g_state.compare_exchange_weak(expected, State::Opening, std::memory_order_acq_rel)) { break; }
+        }
         {
             std::lock_guard lck(g_mtx);
             g_lastUrl = url;
