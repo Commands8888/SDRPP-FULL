@@ -452,9 +452,9 @@ void MainWindow::draw() {
 
     ImGui::SameLine();
 
-    bool tmpPlaySate = playing;
+    bool tmpPlaySate = playbackRequested();
     if (playButtonLocked && !tmpPlaySate) { style::beginDisabled(); }
-    if (playing) {
+    if (playbackRequested()) {
         ImGui::PushID(ImGui::GetID("sdrpp_stop_btn"));
         if (ImGui::ImageButton(icons::STOP, btnSize, ImVec2(0, 0), ImVec2(1, 1), toolbarButtonPadding, ImVec4(0, 0, 0, 0), textCol) || ImGui::IsKeyPressed(ImGuiKey_End, false)) {
             setPlayState(false);
@@ -975,21 +975,71 @@ void MainWindow::draw() {
 }
 
 void MainWindow::setPlayState(bool _playing) {
-    if (_playing == playing) { return; }
+    if (_playing == playbackRequested()) { return; }
     if (_playing) {
+        playbackPending = false;
+        playbackFailure.clear();
         sigpath::iqFrontEnd.flushInputBuffer();
         sigpath::sourceManager.start();
         sigpath::sourceManager.tune(gui::waterfall.getCenterFrequency());
-        playing = true;
-        onPlayStateChange.emit(true);
+        // Network sources call deferPlaybackStart() synchronously from their
+        // start handler. Do not expose the receiver as playing until IQ lands.
+        if (!playbackPending) {
+            playing = true;
+            onPlayStateChange.emit(true);
+        }
     }
     else {
-        playing = false;
-        onPlayStateChange.emit(false);
+        playbackPending = false;
+        if (playing) {
+            playing = false;
+            onPlayStateChange.emit(false);
+        }
         sigpath::sourceManager.stop();
         sigpath::iqFrontEnd.flushInputBuffer();
     }
 }
+
+bool MainWindow::playbackRequested() const {
+    return playing || playbackPending;
+}
+
+void MainWindow::deferPlaybackStart() {
+    playbackPending = true;
+}
+
+void MainWindow::confirmPlaybackStarted() {
+    if (!playbackPending) { return; }
+    playbackPending = false;
+    playing = true;
+    onPlayStateChange.emit(true);
+}
+
+void MainWindow::reportPlaybackFailure(std::string reason) {
+    setPlayState(false);
+    playbackFailure = std::move(reason);
+    playbackFailureUntil = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+    flog::error("Playback failed: {}", playbackFailure);
+}
+
+void MainWindow::clampVFOsToSpan() {
+    const double halfSpan = gui::waterfall.getBandwidth() / 2.0;
+    for (auto& [name, vfo] : gui::waterfall.vfos) {
+        if (vfo->lowerOffset < -halfSpan) {
+            sigpath::vfoManager.setCenterOffset(name, (vfo->bandwidth / 2.0) - halfSpan);
+            continue;
+        }
+        if (vfo->upperOffset > halfSpan) {
+            sigpath::vfoManager.setCenterOffset(name, halfSpan - (vfo->bandwidth / 2.0));
+        }
+    }
+}
+
+void MainWindow::displaySpanConfirmed(double spanHz) {
+    (void)spanHz;
+    setViewBandwidthSlider(1.0f);
+}
+
 
 void MainWindow::setViewBandwidthSlider(float bandwidth) {
     bw = bandwidth;
@@ -1005,7 +1055,7 @@ void MainWindow::setTuningMode(int mode) {
 }
 
 bool MainWindow::sdrIsRunning() {
-    return playing;
+    return playbackRequested();
 }
 
 bool MainWindow::isPlaying() {
