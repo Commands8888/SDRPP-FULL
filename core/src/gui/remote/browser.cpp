@@ -129,7 +129,8 @@ namespace remote {
     }
 
     void RemoteBrowser::loadFilters() {
-        auto cfg = m_config->read();
+        m_config->acquire();
+        const auto& cfg = m_config->conf;
         const std::string p = m_prefix + "_filter_";
         m_filters.coversFrequency = cfg.value(p + "covers", false);
         m_filters.freeOnly = cfg.value(p + "free", false);
@@ -149,26 +150,29 @@ namespace remote {
                 if (auto kind = kindFromKey(k.get<std::string>())) { m_filters.hiddenKinds.insert(*kind); }
             }
         }
+        m_config->release();
     }
 
     void RemoteBrowser::saveFilters() {
         m_visibilityDirty = true;
-        auto cfg = m_config->edit();
+        m_config->acquire();
+        auto& cfg = m_config->conf;
         const std::string p = m_prefix + "_filter_";
-        cfg.set(p + "covers", m_filters.coversFrequency);
-        cfg.set(p + "free", m_filters.freeOnly);
-        cfg.set(p + "hideFull", m_filters.hideFull);
-        cfg.set(p + "connectable", m_filters.hideUnconnectable);
-        cfg.set(p + "fullControl", m_filters.fullControlOnly);
-        cfg.set(p + "iq", m_filters.iqOnly);
-        cfg.set(p + "waterfall", m_filters.waterfallOnly);
-        cfg.set(p + "favourites", m_filters.favouritesOnly);
-        cfg.set(p + "extApi", m_filters.extApiOnly);
-        cfg.set(m_prefix + "_listView", m_listView);
+        cfg[p + "covers"] = m_filters.coversFrequency;
+        cfg[p + "free"] = m_filters.freeOnly;
+        cfg[p + "hideFull"] = m_filters.hideFull;
+        cfg[p + "connectable"] = m_filters.hideUnconnectable;
+        cfg[p + "fullControl"] = m_filters.fullControlOnly;
+        cfg[p + "iq"] = m_filters.iqOnly;
+        cfg[p + "waterfall"] = m_filters.waterfallOnly;
+        cfg[p + "favourites"] = m_filters.favouritesOnly;
+        cfg[p + "extApi"] = m_filters.extApiOnly;
+        cfg[m_prefix + "_listView"] = m_listView;
         nlohmann::json hidden = nlohmann::json::array();
         for (auto k : m_filters.hiddenKinds) { hidden.push_back(kindKey(k)); }
-        cfg.set(p + "hiddenKinds", hidden);
+        cfg[p + "hiddenKinds"] = hidden;
         m_rowsDirty = true;
+        m_config->release(true);
     }
 
     void RemoteBrowser::rebuild() {
