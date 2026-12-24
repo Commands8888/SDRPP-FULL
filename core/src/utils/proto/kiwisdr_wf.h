@@ -137,5 +137,6 @@ private:
     // Receive thread only.
     std::map<std::string, std::string> m_keyValues;
     std::vector<uint8_t> m_decoded;
+    std::atomic<Clock::duration::rep> m_lastFrame{0};
     Clock::time_point m_lastPing;
 };
