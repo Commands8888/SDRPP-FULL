@@ -426,7 +426,7 @@ private:
         auto add = [&in](const std::string& name, const ImGui::WaterfallVFO* v) {
             if (!sigpath::vfoManager.isVFORouted(name)) { in.passbands.emplace_back(v->lowerOffset, v->upperOffset); }
         };
-        if (const ImGui::WaterfallVFO* sel = gui::waterfall.getSelectedVFO()) { add(selected, sel); }
+        if (auto it = gui::waterfall.vfos.find(selected); it != gui::waterfall.vfos.end() && it->second) { add(selected, it->second); }
         for (auto const& [name, v] : gui::waterfall.vfos) {
             if (name != selected) { add(name, v); }
         }
@@ -709,8 +709,8 @@ private:
             remote::openBrowser(remote::RemoteKind::UberSDR);
         }
         ImGui::BeginDisabled(playing);
-        ImGui::LeftLabel("Server");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("Server");
+        SmGui::FillWidth();
         if (ImGui::InputText(("##_ubersdr_url_" + _this->name).c_str(), _this->urlBuf, sizeof _this->urlBuf)) {
             config.acquire(); config.conf["url"] = std::string(_this->urlBuf); config.release(true);
         }
@@ -726,8 +726,8 @@ private:
                 ImGui::EndCombo();
             }
         }
-        ImGui::LeftLabel("Password");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("Password");
+        SmGui::FillWidth();
         if (ImGui::InputText(("##_ubersdr_password_" + _this->name).c_str(), _this->passwordBuf, sizeof _this->passwordBuf,
                              ImGuiInputTextFlags_Password)) {
             config.acquire(); config.conf["password"] = std::string(_this->passwordBuf); config.release(true);
@@ -737,8 +737,8 @@ private:
 
         // IQ width: the admitted modes once known, all of them before.
         const auto* admission = _this->session ? _this->session->admission() : nullptr;
-        ImGui::LeftLabel("IQ width");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("IQ width");
+        SmGui::FillWidth();
         if (ImGui::BeginCombo(("##_ubersdr_iqmode_" + _this->name).c_str(), kIqModes[_this->iqModeId].label)) {
             for (int i = 0; i < kIqModeCount; i++) {
                 const bool ok = !admission || admission->iqModes.empty()
@@ -752,8 +752,8 @@ private:
 
         ImGui::BeginDisabled(playing);
         int quality = _this->nearLossless ? 0 : 1;
-        ImGui::LeftLabel("IQ quality");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("IQ quality");
+        SmGui::FillWidth();
         if (ImGui::Combo(("##_ubersdr_quality_" + _this->name).c_str(), &quality, "Near-lossless\0Lossless\0")) {
             _this->nearLossless = quality == 0;
             config.acquire(); config.conf["nearLossless"] = _this->nearLossless; config.release(true);
@@ -769,8 +769,8 @@ private:
         ImGui::EndDisabled();
 
         int ms = _this->bufferMs;
-        ImGui::LeftLabel("Buffer (ms)");
-        ImGui::FillWidth();
+        SmGui::LeftLabel("Buffer (ms)");
+        SmGui::FillWidth();
         if (ImGui::SliderInt(("##_ubersdr_buffer_" + _this->name).c_str(), &ms, BUFFER_MS_MIN, BUFFER_MS_MAX)) {
             _this->bufferMs = ms;
             config.acquire(); config.conf["bufferMs"] = ms; config.release(true);
@@ -876,5 +876,6 @@ MOD_EXPORT void _END_() {
         if (entry.module.info == &_INFO_) { static_cast<UberSDRSourceModule*>(entry.instance)->shutdownReceiver(); }
     }
     UberSDRSourceModule::waitForShutdown();
-    config.shutdown();
+    config.disableAutoSave();
+    config.save();
 }
