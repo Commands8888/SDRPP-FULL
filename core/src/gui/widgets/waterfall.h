@@ -221,6 +221,7 @@ namespace ImGui {
 
     private:
         void drawWaterfall();
+        void processRemoteSpectrum();
         void drawFFT();
         void drawVFOs();
         void drawBandPlan();
