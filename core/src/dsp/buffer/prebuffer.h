@@ -2,6 +2,8 @@
 #include "../block.h"
 #include "../routing/stream_link.h"
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <atomic>
 #include <functional>
 #include <map>
