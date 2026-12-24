@@ -20,6 +20,7 @@
 #include <utils/optionlist.h>
 #include <radio_interface.h>
 #include "demod.h"
+#include "audio_equalizer.h"
 
 ConfigManager config;
 
@@ -78,6 +79,7 @@ public:
         }
         selectedDemodID = config.conf[name]["selectedDemodId"];
         config.release(created);
+        loadAudioEqualizerSettings();
 
         // Initialize the VFO
         vfo = sigpath::vfoManager.createVFO(name, ImGui::WaterfallVFO::REF_CENTER, 0, 200000, 200000, 50000, 200000, false);
@@ -112,10 +114,15 @@ public:
         afChain.addBlock(&hpf, false);
         afChain.addBlock(&deemp, false);
 
+        // Keep the five-band EQ outside the AF chain so it is always the final
+        // radio-audio processor, including audio from dynamically injected modules.
+        audioEq.init(afChain.out, static_cast<float>(audioSampleRate));
+        audioEq.setParameters(audioEqSettings);
+
         // Initialize the sink
         srChangeHandler.ctx = this;
         srChangeHandler.handler = sampleRateChangeHandler;
-        stream.init(afChain.out, &srChangeHandler, audioSampleRate);
+        stream.init(&audioEq.out, &srChangeHandler, audioSampleRate);
         sigpath::sinkManager.registerStream(name, &stream);
 
         // Select the demodulator
@@ -126,6 +133,7 @@ public:
 
         // Start AF chain
         afChain.start();
+        audioEq.start();
 
         // Start stream, the rest was started when selecting the demodulator
         stream.start();
@@ -141,6 +149,7 @@ public:
         core::modComManager.unregisterInterface(name);
         gui::menu.removeEntry(name);
         stream.stop();
+        audioEq.stop();
         if (enabled) {
             disable();
         }
@@ -328,6 +337,8 @@ private:
             }
         }
 
+        _this->drawAudioEqualizer();
+
         // High pass
         if (_this->highPassAllowed) {
             if (ImGui::Checkbox(("High Pass##_radio_hpf_" + _this->name).c_str(), &_this->highPass)) {
@@ -376,6 +387,138 @@ private:
         }
 
         if (!_this->enabled) { style::endDisabled(); }
+    }
+
+    void loadAudioEqualizerSettings() {
+        config.acquire();
+        auto radioIt = config.conf.find(name);
+        if (radioIt != config.conf.end() && radioIt->is_object()) {
+            auto eqIt = radioIt->find("audioEqualizer");
+            if (eqIt != radioIt->end() && eqIt->is_object()) {
+                auto enabledIt = eqIt->find("enabled");
+                if (enabledIt != eqIt->end() && enabledIt->is_boolean()) {
+                    audioEqSettings.enabled = enabledIt->get<bool>();
+                }
+
+                auto bandsIt = eqIt->find("bands");
+                if (bandsIt != eqIt->end() && bandsIt->is_array()) {
+                    for (std::size_t i = 0; i < audioEqSettings.bands.size() && i < bandsIt->size(); ++i) {
+                        const auto& saved = (*bandsIt)[i];
+                        if (!saved.is_object()) { continue; }
+                        auto enabled = saved.find("enabled");
+                        if (enabled != saved.end() && enabled->is_boolean()) {
+                            audioEqSettings.bands[i].enabled = enabled->get<bool>();
+                        }
+                        auto frequency = saved.find("frequency");
+                        if (frequency != saved.end() && frequency->is_number()) {
+                            const float value = frequency->get<float>();
+                            if (std::isfinite(value)) {
+                                audioEqSettings.bands[i].frequency = std::clamp(value, 40.0f, 18000.0f);
+                            }
+                        }
+                        auto gain = saved.find("gain");
+                        if (gain != saved.end() && gain->is_number()) {
+                            const float value = gain->get<float>();
+                            if (std::isfinite(value)) {
+                                audioEqSettings.bands[i].gain = std::clamp(value, -12.0f, 12.0f);
+                            }
+                        }
+                        auto q = saved.find("q");
+                        if (q != saved.end() && q->is_number()) {
+                            const float value = q->get<float>();
+                            if (std::isfinite(value)) {
+                                audioEqSettings.bands[i].q = std::clamp(value, 0.3f, 5.0f);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        config.release();
+    }
+
+    void saveAudioEqualizerSettings() {
+        json saved;
+        saved["enabled"] = audioEqSettings.enabled;
+        saved["bands"] = json::array();
+        for (const auto& band : audioEqSettings.bands) {
+            saved["bands"].push_back({
+                { "enabled", band.enabled },
+                { "frequency", band.frequency },
+                { "gain", band.gain },
+                { "q", band.q }
+            });
+        }
+
+        config.acquire();
+        config.conf[name]["audioEqualizer"] = std::move(saved);
+        config.release(true);
+    }
+
+    void updateAudioEqualizerMode() {
+        bool allowed = selectedDemodID != RADIO_DEMOD_RAW;
+#ifdef SDRPP_FULL_DSD
+        allowed = allowed &&
+                  selectedDemodID != RADIO_DEMOD_DSD &&
+                  selectedDemodID != RADIO_DEMOD_OLDDSD;
+#endif
+        audioEq.setModeAllowed(allowed);
+    }
+
+    void drawAudioEqualizer() {
+        const std::string treeLabel = "Audio Equalizer (5 bands)##audio_eq_" + name;
+        if (!ImGui::TreeNode(treeLabel.c_str())) { return; }
+
+        bool changed = false;
+        const std::string enableLabel = "Enable##audio_eq_enable_" + name;
+        if (ImGui::Checkbox(enableLabel.c_str(), &audioEqSettings.enabled)) {
+            changed = true;
+        }
+        ImGui::SameLine();
+        const std::string resetLabel = "Reset##audio_eq_reset_" + name;
+        if (ImGui::Button(resetLabel.c_str())) {
+            audioEqSettings = radio::AudioEQSettings{};
+            changed = true;
+        }
+
+        if (selectedDemodID == RADIO_DEMOD_RAW
+#ifdef SDRPP_FULL_DSD
+            || selectedDemodID == RADIO_DEMOD_DSD
+            || selectedDemodID == RADIO_DEMOD_OLDDSD
+#endif
+        ) {
+            ImGui::TextDisabled("EQ bypassed in RAW / DSD / oldDSD");
+        }
+
+        static const char* bandNames[] = { "Low", "Low-mid", "Mid", "High-mid", "High" };
+        const float maxFrequency = std::max(40.0f,
+            std::min(18000.0f, static_cast<float>(audioSampleRate) * 0.45f));
+
+        for (std::size_t i = 0; i < audioEqSettings.bands.size(); ++i) {
+            auto& band = audioEqSettings.bands[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::Separator();
+            ImGui::Text("%s", bandNames[i]);
+            ImGui::SameLine();
+            if (ImGui::Checkbox("On", &band.enabled)) { changed = true; }
+            if (ImGui::SliderFloat("Frequency", &band.frequency, 40.0f, maxFrequency,
+                                   "%.0f Hz", ImGuiSliderFlags_Logarithmic)) {
+                changed = true;
+            }
+            if (ImGui::SliderFloat("Gain", &band.gain, -12.0f, 12.0f, "%.1f dB")) {
+                changed = true;
+            }
+            if (ImGui::SliderFloat("Q", &band.q, 0.3f, 5.0f, "%.2f")) {
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+
+        if (changed) {
+            audioEq.setParameters(audioEqSettings);
+            saveAudioEqualizerSettings();
+        }
+        ImGui::TreePop();
     }
 
     demod::Demodulator* instantiateDemod(DemodID id) {
@@ -439,12 +582,13 @@ private:
 
     void selectDemod(demod::Demodulator* demod) {
         // Stopcurrently selected demodulator and select new
-        afChain.setInput(&dummyAudioStream, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+        afChain.setInput(&dummyAudioStream, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
         if (selectedDemod) {
             selectedDemod->stop();
             delete selectedDemod;
         }
         selectedDemod = demod;
+        updateAudioEqualizerMode();
 
         // Give the demodulator the most recent audio SR
         selectedDemod->AFSampRateChanged(audioSampleRate);
@@ -453,7 +597,7 @@ private:
         selectedDemod->setInput(ifChain.out);
 
         // Set AF chain's input
-        afChain.setInput(selectedDemod->getOutput(), [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+        afChain.setInput(selectedDemod->getOutput(), [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
 
         // Load config
         bandwidth = selectedDemod->getDefaultBandwidth();
@@ -564,7 +708,7 @@ private:
             afChain.stop();
             double afsr = selectedDemod->getAFSampleRate();
             ctcss.setSamplerate(afsr);
-            afChain.enableBlock(&resamp, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+            afChain.enableBlock(&resamp, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
             setAudioSampleRate(audioSampleRate);
 
             // Configure the HPF
@@ -575,7 +719,7 @@ private:
         }
         else {
             // Disable everything if post processing is disabled
-            afChain.disableAllBlocks([=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+            afChain.disableAllBlocks([=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
         }
 
         // Start new demodulator
@@ -597,6 +741,7 @@ private:
 
     void setAudioSampleRate(double sr) {
         audioSampleRate = sr;
+        audioEq.setSampleRate(static_cast<float>(audioSampleRate));
         if (!selectedDemod) { return; }
         selectedDemod->AFSampRateChanged(audioSampleRate);
         if (!postProcEnabled && vfo) {
@@ -639,7 +784,7 @@ private:
         if (!postProcEnabled || !selectedDemod) { return; }
 
         // Set the state of the HPF in the AF chain
-        afChain.setBlockEnabled(&hpf, enabled, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+        afChain.setBlockEnabled(&hpf, enabled, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
 
         // Save config
         config.acquire();
@@ -652,7 +797,7 @@ private:
         if (!postProcEnabled || !selectedDemod) { return; }
         bool deempEnabled = (mode != DEEMP_MODE_NONE);
         if (deempEnabled) { deemp.setTau(deempTaus[mode]); }
-        afChain.setBlockEnabled(&deemp, deempEnabled, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+        afChain.setBlockEnabled(&deemp, deempEnabled, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
 
         // Save config
         config.acquire();
@@ -688,7 +833,7 @@ private:
 
         // Disable all squelch blocks
         ifChain.disableBlock(&powerSquelch, [=](dsp::stream<dsp::complex_t>* out){ selectedDemod->setInput(out); });
-        afChain.disableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+        afChain.disableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
 
         // Enable the block depending on the mode
         switch (mode) {
@@ -707,13 +852,13 @@ private:
         case SQUELCH_MODE_CTCSS_MUTE:
             // Set the required tone and enable the CTCSS squelch block
             ctcss.setRequiredTone(ctcssTones[ctcssToneId]);
-            afChain.enableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+            afChain.enableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
             break;
 
         case SQUELCH_MODE_CTCSS_DECODE:
             // Set the required tone to none and enable the CTCSS squelch block
             ctcss.setRequiredTone(dsp::noise_reduction::CTCSS_TONE_NONE);
-            afChain.enableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+            afChain.enableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ audioEq.setInput(out); });
             break;
 
         case SQUELCH_MODE_DCS_MUTE:
@@ -816,13 +961,13 @@ private:
                 _this->afChain.addBlock((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, false);
                 return;
             case RADIO_IFACE_CMD_REMOVE_FROM_AFCHAIN:
-                _this->afChain.removeBlock((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, [=](dsp::stream<dsp::stereo_t>* out) { _this->stream.setInput(out); });
+                _this->afChain.removeBlock((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, [=](dsp::stream<dsp::stereo_t>* out) { _this->audioEq.setInput(out); });
                 return;
             case RADIO_IFACE_CMD_ENABLE_IN_AFCHAIN:
-                _this->afChain.setBlockEnabled((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, true, [=](dsp::stream<dsp::stereo_t>* out) { _this->stream.setInput(out); });
+                _this->afChain.setBlockEnabled((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, true, [=](dsp::stream<dsp::stereo_t>* out) { _this->audioEq.setInput(out); });
                 return;
             case RADIO_IFACE_CMD_DISABLE_IN_AFCHAIN:
-                _this->afChain.setBlockEnabled((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, false, [=](dsp::stream<dsp::stereo_t>* out) { _this->stream.setInput(out); });
+                _this->afChain.setBlockEnabled((dsp::Processor<dsp::stereo_t, dsp::stereo_t>*)in, false, [=](dsp::stream<dsp::stereo_t>* out) { _this->audioEq.setInput(out); });
                 return;
             }
         }
@@ -911,6 +1056,8 @@ private:
     double hpSampleRate = 48000.0;
     dsp::filter::FIR<dsp::stereo_t, float> hpf;
     dsp::filter::Deemphasis<dsp::stereo_t> deemp;
+    radio::AudioEqualizerProcessor audioEq;
+    radio::AudioEQSettings audioEqSettings;
 
     SinkManager::Stream stream;
 
