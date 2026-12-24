@@ -12,6 +12,8 @@ namespace core {
     SDRPP_EXPORT CommandArgsParser args;
 
     void setInputSampleRate(double samplerate);
+    void setDisplaySpan(double spanHz);
+    void clearDisplaySpan();
     void setDisplayBandwidth(double bandwidth);
 
     // Effective resource paths. Returns the value from configManager.conf,
