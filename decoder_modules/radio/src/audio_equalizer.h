@@ -106,12 +106,20 @@ namespace radio {
                         wet.r = filterSample(wet.r, coefficients[band], states[band][1]);
                     }
 
+                    if (!allowed) {
+                        // RAW and digital decoders must never pass through the
+                        // EQ, even for the transition block after a mode switch.
+                        wetMix = 0.0f;
+                        output[offset + i] = dry;
+                        continue;
+                    }
+
                     wetMix += (targetWet - wetMix) * wetAlpha;
                     if (wetMix < 1.0e-6f) { wetMix = 0.0f; }
                     if (1.0f - wetMix < 1.0e-6f) { wetMix = 1.0f; }
 
-                    // A settled bypass is a direct assignment, not a multiply
-                    // by zero, so disabled/RAW/DSD audio is bit-for-bit intact.
+                    // Manual EQ bypass fades smoothly; once settled, the dry
+                    // signal is copied directly and remains bit-for-bit exact.
                     if (wetMix == 0.0f) {
                         output[offset + i] = dry;
                     }
