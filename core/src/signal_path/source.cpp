@@ -68,6 +68,12 @@ void SourceManager::selectSource(std::string name) {
     // Set server input here
 }
 
+void SourceManager::uiTick() {
+    if (selectedHandler && selectedHandler->uiTickHandler) {
+        selectedHandler->uiTickHandler(selectedHandler->ctx);
+    }
+}
+
 void SourceManager::showSelectedMenu() {
     if (selectedHandler == NULL) {
         return;
