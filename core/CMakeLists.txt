@@ -111,6 +111,7 @@ if (OPT_BACKEND_GLFW)
 endif ()
 
 sdrpp_link_dep(sdrpp_core FFTW3f PUBLIC PC_NAME fftw3f TARGETS FFTW3::fftw3f)
+sdrpp_link_dep(sdrpp_core zlib PRIVATE PACKAGE_NAME ZLIB PC_NAME zlib TARGETS ZLIB::ZLIB)
 sdrpp_link_dep(sdrpp_core zstd PUBLIC PC_NAME libzstd
     TARGETS zstd::libzstd_shared zstd::libzstd zstd zstd::libzstd_static
     SHARED_TARGETS zstd::libzstd_shared zstd::libzstd zstd
