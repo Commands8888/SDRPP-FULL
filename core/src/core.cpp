@@ -2,6 +2,7 @@
 #include "imgui.h"
 #include <stdio.h>
 #include <gui/main_window.h>
+#include <gui/remote/browser.h>
 #include <gui/style.h>
 #include <gui/gui.h>
 #include <gui/icons.h>
@@ -559,6 +560,7 @@ int sdrpp_main(int argc, char* argv[]) {
     // drain DSP workers and destroy instances before shutting down their libs.
     gui::mainWindow.setPlayState(false);
     sigpath::iqFrontEnd.stop();
+    remote::shutdown();
     sourcemenu::end();
     core::moduleManager.deleteAllInstances();
 
