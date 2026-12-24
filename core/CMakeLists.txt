@@ -187,6 +187,16 @@ if (SDRPP_BUILD_CORE_TESTS OR OPT_BUILD_TESTS)
     add_executable(spectrum_frame_tests tests/spectrum_frame_tests.cpp)
     target_include_directories(spectrum_frame_tests PRIVATE "src/")
     add_test(NAME spectrum_frame_tests COMMAND spectrum_frame_tests)
+
+    # URL/authority parsing is shared by every remote receiver provider.
+    add_executable(remote_target_tests tests/remote_target_tests.cpp src/gui/remote/remote_entry.cpp)
+    target_include_directories(remote_target_tests PRIVATE "src/")
+    target_link_libraries(remote_target_tests PRIVATE sdrpp_core)
+    if (SDRPP_RUNTIME_OUTPUT_DIRECTORY)
+        set_target_properties(remote_target_tests PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${SDRPP_RUNTIME_OUTPUT_DIRECTORY}")
+    endif ()
+    add_test(NAME remote_target_tests COMMAND remote_target_tests)
 endif ()
 
 # libcorrect declares its CTest runners EXCLUDE_FROM_ALL. When the shared
