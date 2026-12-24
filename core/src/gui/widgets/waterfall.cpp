@@ -1221,6 +1221,39 @@ namespace ImGui {
         buf_mtx.unlock();
     }
 
+    void WaterFall::resetHistory() {
+        // Keep the same lock order as onResize()/pushFFT(): waterfall buffer,
+        // latest FFT, then smoothing. A display-span transition invalidates
+        // the old bins and all rolling/peak state derived from them.
+        std::lock_guard<std::recursive_mutex> lck0(buf_mtx);
+        std::lock_guard<std::recursive_mutex> lck1(latestFFTMtx);
+        std::lock_guard<std::mutex> lck2(smoothingBufMtx);
+
+        levelHistoryPos = 0;
+        levelHistoryCount = 0;
+        levelHistoryVFO.clear();
+        std::fill_n(levelHistory, LEVEL_HOLD_FRAMES, -INFINITY);
+        std::fill_n(noiseHistory, LEVEL_HOLD_FRAMES, NAN);
+        selectedVFOLevel = -INFINITY;
+        selectedVFOLevelMax = -INFINITY;
+        selectedVFOSNR = NAN;
+
+        if (rawFFTs) {
+            const size_t lines = waterfallVisible ? (size_t)waterfallHeight : 1U;
+            std::fill_n(rawFFTs, lines * (size_t)rawFFTSize, -INFINITY);
+        }
+        currentFFTLine = 0;
+        fftLines = 0;
+
+        if (latestFFT) { std::fill_n(latestFFT, (size_t)dataWidth, -INFINITY); }
+        if (latestFFTHold) { std::fill_n(latestFFTHold, (size_t)dataWidth, -INFINITY); }
+        if (smoothingBuf) { std::fill_n(smoothingBuf, (size_t)dataWidth, 0.0f); }
+        if (waterfallFb) {
+            std::fill_n(waterfallFb, (size_t)dataWidth * (size_t)waterfallHeight, waterfallPallet[0]);
+            waterfallUpdate = true;
+        }
+    }
+
     int WaterFall::getFFTFrameIndex() {
         std::lock_guard<std::recursive_mutex> lock(buf_mtx);
         return currentFFTLine;
