@@ -42,7 +42,7 @@ namespace net::proxy {
     const char* modeName(Mode mode);
     Mode modeFromName(const std::string& name);
     void setConfig(const Config& config);
-    Effective effective(const std::string& targetUrl);
+    Effective effective(const std::string& targetUrl = std::string());
 
     // Accepts an explicit scheme URL or a host:port value (treated as HTTP).
     // Returns empty for malformed or unsupported proxy addresses.
