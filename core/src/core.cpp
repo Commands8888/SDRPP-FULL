@@ -13,6 +13,7 @@
 #include <config.h>
 #include <core.h>
 #include <utils/curl_init.h>
+#include <utils/proxy.h>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -375,6 +376,12 @@ int sdrpp_main(int argc, char* argv[]) {
 
     defConfig["vfoColors"]["Radio"] = "#FFFFFF";
 
+    defConfig["network"]["proxyMode"] = "system";
+    defConfig["network"]["proxyUrl"] = "";
+    defConfig["network"]["proxyUser"] = "";
+    defConfig["network"]["proxyPassword"] = "";
+    defConfig["network"]["noProxy"] = "";
+
 #ifdef __ANDROID__
     defConfig["lockMenuOrder"] = true;
 #else
@@ -401,6 +408,22 @@ int sdrpp_main(int argc, char* argv[]) {
     core::configManager.setPath(root + "/config.json");
     bool firstStart = !std::filesystem::exists(root + "/config.json");
     core::configManager.load(defConfig);
+
+    // Load the shared HTTP/WebSocket proxy before any remote source or
+    // directory starts making requests.
+    {
+        core::configManager.acquire();
+        const auto& network = core::configManager.conf["network"];
+        net::proxy::Config proxy;
+        proxy.mode = net::proxy::modeFromName(network.value("proxyMode", std::string("system")));
+        proxy.url = network.value("proxyUrl", std::string());
+        proxy.username = network.value("proxyUser", std::string());
+        proxy.password = network.value("proxyPassword", std::string());
+        proxy.noProxy = network.value("noProxy", std::string());
+        core::configManager.release();
+        net::proxy::setConfig(proxy);
+        flog::info("Network: proxy {}", net::proxy::effective().description);
+    }
 
 #if defined(__linux__)
     // The imported config may contain absolute directories from the JP
