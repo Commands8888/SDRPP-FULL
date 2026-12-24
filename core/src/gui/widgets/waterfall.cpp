@@ -1100,10 +1100,18 @@ namespace ImGui {
             const double overlap = (std::min)(frameEnd, displayEnd) - (std::max)(frame.startHz, displayStart);
             if (overlap < wholeBandwidth / 2.0) { continue; }
 
-            // getFFTBuffer() reserves the current ring line and holds buf_mtx
-            // until pushFFT() finishes processing it.
-            float* destination = getFFTBuffer();
-            if (!destination) { buf_mtx.unlock(); return; }
+            // Reserve a ring line under buf_mtx. pushFFT() releases this
+            // lock after the shared waterfall processing is complete.
+            buf_mtx.lock();
+            if (!rawFFTs) { buf_mtx.unlock(); return; }
+            float* destination = rawFFTs;
+            if (waterfallVisible) {
+                currentFFTLine--;
+                fftLines++;
+                currentFFTLine = ((currentFFTLine + waterfallHeight) % waterfallHeight);
+                fftLines = std::min<float>(fftLines, waterfallHeight);
+                destination = &rawFFTs[currentFFTLine * rawFFTSize];
+            }
             if (!mapSpectrumFrame(frame, displayStart, wholeBandwidth, destination, rawFFTSize)) {
                 buf_mtx.unlock();
                 continue;
