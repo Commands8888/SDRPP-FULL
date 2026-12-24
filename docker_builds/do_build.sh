@@ -93,7 +93,7 @@ bash scripts/test_rtl_async_teardown.sh \
 cd build
 make VERBOSE=1 -j"$(nproc)"
 # Run the offline regression suites for the remote spectrum, OpenWebRX+ and UberSDR paths.
-ctest --test-dir . --output-on-failure -R '^(spectrum_frame_tests|ubersdr_spectrum_tests|ubersdr_session_tests|owrx_client_tests|owrx_session_tests)
+ctest --test-dir . --output-on-failure -R '^(spectrum_frame_tests|ubersdr_spectrum_tests|ubersdr_session_tests|owrx_client_tests|owrx_session_tests)'
 # Standalone DSP checks for the Radio five-band audio equalizer.
 bash ../scripts/test_audio_equalizer.sh
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
