@@ -45,10 +45,12 @@ cd "${SRC_DIR}"
 # from-scratch app build for repeatability.
 rm -rf build
 
-cmake --preset ci-appimage -DOPT_BUILD_DSD=ON
+cmake --preset ci-appimage -DOPT_BUILD_DSD=ON -DOPT_BUILD_TESTS=ON
 cd build
 
 make -j"$(nproc)"
+# Exercise the offline regression suites in the portable Linux build as well.
+ctest --test-dir . --output-on-failure
 
 # ---------------------------------------------------------------------------
 # Install into AppDir.
