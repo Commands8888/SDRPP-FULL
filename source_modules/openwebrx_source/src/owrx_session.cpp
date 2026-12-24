@@ -156,7 +156,7 @@ namespace owrx {
         }
         scheduleMoves(Clock::now(), count);
         for (int done = 0; done < count;) {
-            const int size = std::min(count - done, m_raw.capacity());
+            const int size = std::min(count - done, 8192);
             std::memcpy(m_raw.writeBuf, samples + done, size * sizeof(*samples));
             if (!m_raw.swap(size)) { return; }
             m_hasIq = true;

@@ -316,17 +316,19 @@ namespace dsp::buffer {
                 markers[sampleIndex].push_back(std::move(callback));
             }
 
+            uint64_t samplesPublished() const { return samplesOut.load(std::memory_order_acquire); }
+
             void reset() {
                 std::lock_guard lck(markerMtx);
                 markers.clear();
-                samplesOut = 0;
+                samplesOut.store(0, std::memory_order_release);
             }
 
             int run() override {
                 const int count = this->_in->read();
                 if (count < 0) { return -1; }
 
-                const uint64_t blockStart = samplesOut;
+                const uint64_t blockStart = samplesOut.load(std::memory_order_acquire);
                 const uint64_t blockEnd = blockStart + (uint64_t)count;
                 std::vector<std::function<void()>> ready;
                 {
@@ -349,7 +351,7 @@ namespace dsp::buffer {
                 std::memcpy(_out->writeBuf, this->_in->readBuf, (size_t)count * sizeof(T));
                 this->_in->flush();
                 if (!_out->swap(count)) { return -1; }
-                samplesOut = blockEnd;
+                samplesOut.store(blockEnd, std::memory_order_release);
                 return count;
             }
 
@@ -357,7 +359,7 @@ namespace dsp::buffer {
             stream<T>* _out = nullptr;
             std::mutex markerMtx;
             std::map<uint64_t, std::vector<std::function<void()>>> markers;
-            uint64_t samplesOut = 0;
+            std::atomic<uint64_t> samplesOut{0};
         };
 
     public:
@@ -368,7 +370,21 @@ namespace dsp::buffer {
             link.init(in, out);
         }
 
-        void setSampleRate(double sr) { prebuffer.setSampleRate(sr); }
+        void setSampleRate(double sr) {
+            sampleRate.store(std::max(1.0, sr), std::memory_order_release);
+            prebuffer.setSampleRate(sr);
+        }
+
+        // Approximate the play-out instant of an absolute sample index using
+        // the queued IQ backlog. This works in both prebuffer and bypass mode.
+        std::chrono::steady_clock::time_point playoutTime(uint64_t sampleIndex) const {
+            const uint64_t published = link.samplesPublished();
+            const uint64_t pending = sampleIndex > published ? sampleIndex - published : 0;
+            const double rate = sampleRate.load(std::memory_order_acquire);
+            const auto delay = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>((double)pending / rate));
+            return std::chrono::steady_clock::now() + delay;
+        }
 
         bool prebuffering() const { return prebufferActive; }
 
@@ -441,5 +457,6 @@ namespace dsp::buffer {
         Prebuffer<T> prebuffer;
         MarkerLink link;
         bool prebufferActive = false;
+        std::atomic<double> sampleRate{1.0};
     };
 }

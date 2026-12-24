@@ -202,7 +202,7 @@ namespace ubersdr {
         }
         const bool invert = m_inverted.load();
         for (int done = 0; done < count;) {
-            const int size = std::min(count - done, m_raw.capacity());
+            const int size = std::min(count - done, (m_slot == 0 ? 8192 : 4096));
             if (invert) {
                 for (int i = 0; i < size; ++i) { m_raw.writeBuf[i] = {samples[done + i].re, -samples[done + i].im}; }
             }
