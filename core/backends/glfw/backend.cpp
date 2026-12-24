@@ -12,6 +12,19 @@
 #include <stb_image.h>
 #include <stb_image_resize.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <cerrno>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
+
 // Window identity hints. The AppImage is built against old GLFW 3.3 headers
 // (Ubuntu focal) but runs against whatever libglfw the host provides, so the
 // 3.4-only Wayland hint must be defined here and enabled by a runtime version
@@ -101,6 +114,35 @@ namespace backend {
 
     static void onWindowContentScaleChanged(GLFWwindow* w, float xscale, float yscale) {
         common::queueContentScale(scaleState, xscale);
+    }
+
+    bool openUrl(const std::string& url) {
+#if defined(_WIN32)
+        const auto result = reinterpret_cast<INT_PTR>(
+            ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        return result > 32;
+#else
+    #if defined(__APPLE__)
+        constexpr const char* opener = "open";
+    #else
+        constexpr const char* opener = "xdg-open";
+    #endif
+        char* const args[] = {
+            const_cast<char*>(opener),
+            const_cast<char*>(url.c_str()),
+            nullptr
+        };
+        pid_t child = 0;
+        int result = posix_spawnp(&child, opener, nullptr, nullptr, args, environ);
+        if (result != 0) { return false; }
+
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(child, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
     }
 
     void setUserScaleFactor(float newFactor) {
