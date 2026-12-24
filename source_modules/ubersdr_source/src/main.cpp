@@ -30,8 +30,8 @@
 
 SDRPP_MOD_INFO{
     /* Name:            */ "ubersdr_source",
-    /* Description:     */ "UberSDR source module for SDRIAK",
-    /* Author:          */ "SDRIAK",
+    /* Description:     */ "Native UberSDR network receiver for SDR++ FULL",
+    /* Author:          */ "SDR++ FULL contributors; based on SDRIAK",
     /* Version:         */ 0, 1, 0,
     /* Max instances    */ 1
 };
