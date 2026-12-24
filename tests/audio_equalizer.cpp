@@ -49,20 +49,26 @@ static double measureToneGain(float sampleRate, float toneFrequency,
     return std::sqrt(outputEnergy / inputEnergy);
 }
 
-static void testSingleBandResponse() {
-    radio::AudioEQSettings settings;
-    settings.enabled = true;
-    for (auto& band : settings.bands) { band.enabled = false; }
-    settings.bands[2] = { true, 1000.0f, 6.0f, 1.0f };
+static void testIndependentBandResponses() {
+    static constexpr std::array<float, 5> frequencies {{
+        80.0f, 250.0f, 800.0f, 2500.0f, 7000.0f
+    }};
 
-    const double boost = measureToneGain(48000.0f, 1000.0f, settings);
-    assert(boost > 1.90 && boost < 2.10);
+    for (std::size_t selected = 0; selected < frequencies.size(); ++selected) {
+        radio::AudioEQSettings settings;
+        settings.enabled = true;
+        for (auto& band : settings.bands) { band.enabled = false; }
+        settings.bands[selected] = { true, frequencies[selected], 6.0f, 1.0f };
 
-    settings.bands[2].gain = -6.0f;
-    const double cut = measureToneGain(48000.0f, 1000.0f, settings);
-    assert(cut > 0.47 && cut < 0.53);
+        const double boost = measureToneGain(48000.0f, frequencies[selected], settings);
+        assert(boost > 1.90 && boost < 2.10);
 
-    std::puts("OK: single peaking band produces the requested center-frequency boost/cut");
+        settings.bands[selected].gain = -6.0f;
+        const double cut = measureToneGain(48000.0f, frequencies[selected], settings);
+        assert(cut > 0.47 && cut < 0.53);
+    }
+
+    std::puts("OK: each of the five bands independently produces the requested center-frequency boost/cut");
 }
 
 static void testExactBypassAndModeGate() {
@@ -84,14 +90,30 @@ static void testExactBypassAndModeGate() {
     settings.enabled = true;
     settings.bands[0].gain = 9.0f;
     eq.setParameters(settings);
+    eq.setModeAllowed(true);
+
+    std::array<dsp::stereo_t, 256> warmInput {};
+    std::array<dsp::stereo_t, 256> warmOutput {};
+    for (int block = 0; block < 500; ++block) {
+        for (int i = 0; i < 256; ++i) {
+            const float sample = 0.1f * std::sin(2.0f * pi * (block * 256 + i) / 64.0f);
+            warmInput[i] = { sample, sample * 0.5f };
+        }
+        eq.process(256, warmInput.data(), warmOutput.data());
+    }
+
+    // Disallowing the current mode must fade to a true, bit-exact bypass.
     eq.setModeAllowed(false);
+    for (int block = 0; block < 500; ++block) {
+        eq.process(static_cast<int>(warmInput.size()), warmInput.data(), warmOutput.data());
+    }
     eq.process(static_cast<int>(input.size()), input.data(), output.data());
     assert(std::memcmp(input.data(), output.data(), sizeof(input)) == 0);
 
-    std::puts("OK: global bypass and disallowed-mode bypass preserve every sample exactly");
+    std::puts("OK: bypass is bit-exact at startup and after transitioning out of active EQ");
 }
 
-static void testAllBandsStereoAndSampleRates() {
+static void testAllBandsStereoAndSampleRateChanges() {
     radio::AudioEQSettings settings;
     settings.enabled = true;
     settings.bands = {{
@@ -102,12 +124,12 @@ static void testAllBandsStereoAndSampleRates() {
         { true, 9000.0f, 3.0f, 0.9f }
     }};
 
-    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
-        radio::AudioEqualizerCore eq;
-        eq.setSampleRate(rate);
-        eq.setModeAllowed(true);
-        eq.setParameters(settings);
+    radio::AudioEqualizerCore eq;
+    eq.setModeAllowed(true);
+    eq.setParameters(settings);
 
+    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
+        eq.setSampleRate(rate);
         constexpr int blockSize = 333;
         std::array<dsp::stereo_t, blockSize> input {};
         std::array<dsp::stereo_t, blockSize> output {};
@@ -126,7 +148,7 @@ static void testAllBandsStereoAndSampleRates() {
         }
     }
 
-    std::puts("OK: five simultaneous bands remain finite, stereo state is independent, and 44.1/48/96 kHz are supported");
+    std::puts("OK: five simultaneous bands remain finite, stereo state is independent, and live 44.1/48/96 kHz changes are supported");
 }
 
 static void testParameterConcurrency() {
@@ -205,14 +227,14 @@ static void testClickFreeTransitions() {
         }
     }
 
-    assert(largestStep < 0.12f);
+    assert(largestStep < 0.05f);
     std::puts("OK: enable/disable and large gain changes are smoothed without abrupt output steps");
 }
 
 int main() {
-    testSingleBandResponse();
+    testIndependentBandResponses();
     testExactBypassAndModeGate();
-    testAllBandsStereoAndSampleRates();
+    testAllBandsStereoAndSampleRateChanges();
     testParameterConcurrency();
     testClickFreeTransitions();
     return 0;
