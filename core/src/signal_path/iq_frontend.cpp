@@ -124,6 +124,7 @@ void IQFrontEnd::setDCBlocking(bool enabled) {
 }
 
 void IQFrontEnd::setInvertIQ(bool enabled) {
+    _invertIQ = enabled;
     preproc.setBlockEnabled(&conjugate, enabled, [=](dsp::stream<dsp::complex_t>* out){ split.setInput(out); });
 }
 
