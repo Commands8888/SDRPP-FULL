@@ -30,6 +30,7 @@ import android.util.Log;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.content.res.Configuration;
+import android.net.Uri;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.IntentCompat;
@@ -442,6 +443,17 @@ class MainActivity : NativeActivity() {
             else {
                 requestUsbPermission(device)
             }
+        }
+    }
+
+    /** Open a validated HTTP(S) URL in the user's default browser. */
+    fun openUrl(url: String): Boolean {
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not open URL", e)
+            false
         }
     }
 
