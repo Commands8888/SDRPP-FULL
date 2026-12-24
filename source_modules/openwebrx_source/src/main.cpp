@@ -39,8 +39,8 @@
 
 SDRPP_MOD_INFO{
     /* Name:            */ "openwebrx_source",
-    /* Description:     */ "OpenWebRX+ source module for SDRIAK",
-    /* Author:          */ "SDRIAK",
+    /* Description:     */ "Native OpenWebRX+ IQ receiver for SDR++ FULL",
+    /* Author:          */ "SDR++ FULL contributors; based on SDRIAK",
     /* Version:         */ 0, 1, 0,
     /* Max instances    */ 1
 };
