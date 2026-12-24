@@ -2,6 +2,7 @@
 
 #include <utils/flog.h>
 #include <version.h>
+#include <utils/proxy.h>
 
 namespace curl {
 
@@ -32,7 +33,7 @@ void cleanup() {
     g_initialized = false;
 }
 
-CURL* make_easy() {
+CURL* make_easy(const std::string& url) {
     CURL* h = curl_easy_init();
     if (!h) return nullptr;
 
@@ -40,6 +41,29 @@ CURL* make_easy() {
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+
+    // One proxy policy for HTTP and WebSocket (including WSS). In System
+    // mode libcurl reads the standard proxy environment variables.
+    const net::proxy::Effective proxy = net::proxy::effective(url);
+    switch (proxy.kind) {
+    case net::proxy::Effective::Kind::Direct:
+        curl_easy_setopt(h, CURLOPT_PROXY, "");
+        break;
+    case net::proxy::Effective::Kind::Proxy:
+        curl_easy_setopt(h, CURLOPT_PROXY, proxy.url.c_str());
+        if (!proxy.noProxy.empty()) {
+            curl_easy_setopt(h, CURLOPT_NOPROXY, proxy.noProxy.c_str());
+        }
+        if (!proxy.username.empty()) {
+            curl_easy_setopt(h, CURLOPT_PROXYUSERNAME, proxy.username.c_str());
+            curl_easy_setopt(h, CURLOPT_PROXYPASSWORD, proxy.password.c_str());
+            curl_easy_setopt(h, CURLOPT_PROXYAUTH, (long)CURLAUTH_ANY);
+        }
+        break;
+    case net::proxy::Effective::Kind::Environment:
+    default:
+        break;
+    }
 
 #ifdef __ANDROID__
     // Android ships PEM-encoded CA certs in this directory; libcurl's MbedTLS
