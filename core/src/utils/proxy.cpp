@@ -53,6 +53,25 @@ namespace net::proxy {
         return g_config;
     }
 
+    Config config() {
+        return getConfig();
+    }
+
+    const char* modeName(Mode mode) {
+        switch (mode) {
+        case Mode::None: return "none";
+        case Mode::Manual: return "manual";
+        case Mode::System:
+        default: return "system";
+        }
+    }
+
+    Mode modeFromName(const std::string& name) {
+        if (name == "none") { return Mode::None; }
+        if (name == "manual") { return Mode::Manual; }
+        return Mode::System;
+    }
+
     void setConfig(const Config& config) {
         Config clean = config;
         if (clean.mode == Mode::Manual) {
@@ -74,6 +93,7 @@ namespace net::proxy {
         switch (config.mode) {
         case Mode::None:
             out.kind = Effective::Kind::Direct;
+            out.description = "direct (no proxy)";
             break;
         case Mode::Manual:
             out.kind = Effective::Kind::Proxy;
@@ -81,10 +101,13 @@ namespace net::proxy {
             out.username = config.username;
             out.password = config.password;
             out.noProxy = config.noProxy;
+            out.description = config.url + (config.username.empty() ? "" : " as " + config.username) +
+                              (config.noProxy.empty() ? "" : ", bypass " + config.noProxy);
             break;
         case Mode::System:
         default:
             out.kind = Effective::Kind::Environment;
+            out.description = "system proxy environment";
             break;
         }
         return out;
