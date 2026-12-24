@@ -3,6 +3,8 @@
 #include "../routing/stream_link.h"
 #include <algorithm>
 #include <atomic>
+#include <functional>
+#include <map>
 #include <chrono>
 #include <mutex>
 #include <vector>
@@ -48,6 +50,11 @@ namespace dsp::buffer {
             size_t target = targetSamplesLocked();
             if (target == 0) { return 100; }
             return (int)std::min<size_t>(100, (bufferedSamples * 100) / target);
+        }
+
+        size_t getBufferedSamples() {
+            std::lock_guard lck(bufferMtx);
+            return bufferedSamples;
         }
 
         int run() override {
@@ -286,9 +293,74 @@ namespace dsp::buffer {
     // releasing it around a live mode switch (see the KiwiSDR source).
     template <class T>
     class PrebufferedLink {
+        // Copies each output block while firing sample-indexed callbacks just
+        // before the block containing the requested sample is published. The
+        // sample counter is in the same stream domain whether the prebuffer is
+        // active or bypassed, so callers can schedule seamless retunes without
+        // depending on the internal ring-buffer implementation.
+        class MarkerLink : public Sink<T> {
+            using base_type = Sink<T>;
+        public:
+            void init(stream<T>* in, stream<T>* out) {
+                _out = out;
+                base_type::registerOutput(_out);
+                base_type::init(in);
+            }
+
+            void scheduleMarker(uint64_t sampleIndex, std::function<void()> callback) {
+                if (!callback) { return; }
+                std::lock_guard lck(markerMtx);
+                markers[sampleIndex].push_back(std::move(callback));
+            }
+
+            void reset() {
+                std::lock_guard lck(markerMtx);
+                markers.clear();
+                samplesOut = 0;
+            }
+
+            int run() override {
+                const int count = base_type::_in->read();
+                if (count < 0) { return -1; }
+
+                const uint64_t blockStart = samplesOut;
+                const uint64_t blockEnd = blockStart + (uint64_t)count;
+                std::vector<std::function<void()>> ready;
+                {
+                    std::lock_guard lck(markerMtx);
+                    auto it = markers.begin();
+                    while (it != markers.end() && it->first < blockEnd) {
+                        for (auto& callback : it->second) { ready.push_back(std::move(callback)); }
+                        it = markers.erase(it);
+                    }
+                }
+
+                // A marker intentionally fires before its containing output
+                // block, matching the existing VFO mute/offset transition
+                // contract and avoiding partial-block state changes.
+                for (auto& callback : ready) {
+                    try { callback(); }
+                    catch (...) { /* A marker must never terminate the DSP worker. */ }
+                }
+
+                memcpy(_out->writeBuf, base_type::_in->readBuf, (size_t)count * sizeof(T));
+                base_type::_in->flush();
+                if (!_out->swap(count)) { return -1; }
+                samplesOut = blockEnd;
+                return count;
+            }
+
+        private:
+            stream<T>* _out = nullptr;
+            std::mutex markerMtx;
+            std::map<uint64_t, std::vector<std::function<void()>>> markers;
+            uint64_t samplesOut = 0;
+        };
+
     public:
         void init(stream<T>* in, stream<T>* out) {
             input = in;
+            output = out;
             prebuffer.init(in);
             link.init(in, out);
         }
@@ -300,6 +372,31 @@ namespace dsp::buffer {
         // Percent of the prebuffer target currently held, or -1 in bypass
         // mode (there is no buffer to fill).
         int getPercentFull() { return prebufferActive ? prebuffer.getPercentFull() : -1; }
+
+        size_t bufferedSamples() { return prebufferActive ? prebuffer.getBufferedSamples() : 0; }
+
+        // Schedule work against the absolute sample index in this stream's
+        // session. The callback fires before the block that contains the
+        // requested sample is published downstream.
+        void scheduleMarker(uint64_t sampleIndex, std::function<void()> callback) {
+            link.scheduleMarker(sampleIndex, std::move(callback));
+        }
+
+        // Discard data left on either side of a stopped segment and reset the
+        // output sample domain. The caller must have stopped the segment and
+        // stopped its writer first.
+        void discardUnreadInput() {
+            auto drain = [](stream<T>* target) {
+                if (!target) { return; }
+                while (target->read_for(std::chrono::milliseconds(0)) > 0) {
+                    target->flush();
+                }
+            };
+            drain(input);
+            drain(output);
+            if (prebufferActive) { prebuffer.clear(); }
+            link.reset();
+        }
 
         // Route through the prebuffer (msec > 0) or bypass it (msec == 0).
         // `chainLive` says whether the surrounding DSP chain is running, i.e.
@@ -337,8 +434,9 @@ namespace dsp::buffer {
 
     private:
         stream<T>* input = nullptr;
+        stream<T>* output = nullptr;
         Prebuffer<T> prebuffer;
-        routing::StreamLink<T> link;
+        MarkerLink link;
         bool prebufferActive = false;
     };
 }
