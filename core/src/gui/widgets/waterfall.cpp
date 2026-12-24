@@ -1642,6 +1642,19 @@ namespace ImGui {
 
     void WaterfallVFO::draw(ImGuiWindow* window, bool selected) {
         window->DrawList->AddRectFilled(rectMin, rectMax, color);
+        if (outOfWindow) {
+            // A narrow remote IQ stream cannot deliver this passband. Mark
+            // the VFO visibly without changing its tuning or bandwidth.
+            window->DrawList->PushClipRect(rectMin, rectMax, true);
+            window->DrawList->AddRectFilled(rectMin, rectMax, IM_COL32(210, 55, 45, 42));
+            const float hatchHeight = rectMax.y - rectMin.y;
+            for (float x = rectMin.x - hatchHeight; x < rectMax.x; x += 10.0f) {
+                window->DrawList->AddLine(ImVec2(x, rectMax.y), ImVec2(x + hatchHeight, rectMin.y),
+                                          IM_COL32(255, 100, 85, 150), 1.0f);
+            }
+            window->DrawList->PopClipRect();
+            window->DrawList->AddRect(rectMin, rectMax, IM_COL32(255, 95, 80, 230), 0.0f, 0, style::lineWidth());
+        }
         if (lineVisible) {
             window->DrawList->AddLine(lineMin, lineMax, selected ? IM_COL32(255, 0, 0, 255) : IM_COL32(255, 255, 0, 255), style::lineWidth());
         }
