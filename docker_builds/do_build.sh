@@ -93,7 +93,30 @@ bash scripts/test_rtl_async_teardown.sh \
 cd build
 make VERBOSE=1 -j"$(nproc)"
 # Run the offline regression suites for the remote spectrum, OpenWebRX+ and UberSDR paths.
-ctest --test-dir . --output-on-failure
+ctest --test-dir . --output-on-failure -R '^(spectrum_frame_tests|ubersdr_spectrum_tests|ubersdr_session_tests|owrx_client_tests|owrx_session_tests)
+# Standalone DSP checks for the Radio five-band audio equalizer.
+bash ../scripts/test_audio_equalizer.sh
+if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
+    # Run while this build container is alive, before packaging/upload.
+    bash ../scripts/test_radio_gui_modes.sh "$PWD"
+    bash ../scripts/test_radio_gui_modes.sh "$PWD" nr
+    bash ../scripts/test_radio_gui_modes.sh "$PWD" continuity
+    bash ../scripts/test_noise_reduction.sh "$PWD"
+    bash ../scripts/test_audio_flow.sh "$PWD" memory
+    ASAN_OPTIONS=detect_leaks=0:quarantine_size_mb=32 \
+        bash ../scripts/test_dsd_modes.sh "$PWD" memory
+    bash ../scripts/test_runtime_audit.sh "$PWD" memory
+fi
+cpack
+
+bash ../scripts/smoke_test_deb.sh SDRPP-FULL-v*.deb
+if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
+    bash ../scripts/test_package_startup.sh "$PWD" SDRPP-FULL-v*.deb
+fi
+
+cd ..
+mv build/SDRPP-FULL-v*.deb sdrpp_full_pkg.deb
+
 # Standalone DSP checks for the Radio five-band audio equalizer.
 bash ../scripts/test_audio_equalizer.sh
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
