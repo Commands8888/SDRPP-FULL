@@ -42,6 +42,7 @@ public:
     void setBuffering(bool enabled);
     void setDecimation(int ratio);
     void setInvertIQ(bool enabled);
+    bool getInvertIQ() const { return _invertIQ; }
     void setDCBlocking(bool enabled);
 
     // A remote server may provide its own waterfall spectrum. The local FFT
@@ -139,6 +140,7 @@ protected:
     void (*_releaseFFTBuffer)(void* ctx);
     void* _fftCtx;
     bool _externalFFTMode = false;
+    bool _invertIQ = false;
     SpectrumProvider* _spectrumProvider = nullptr;
     SpectrumQueue _spectrumQueue;
     double _displaySpan = 0.0;
