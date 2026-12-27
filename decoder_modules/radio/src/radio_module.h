@@ -538,9 +538,9 @@ private:
 
     void applyAudioNotchProfile() {
         const int index = audioNotchProfileIndex();
-        audioNotchModeAllowed = index >= 0;
-        audioEq.setNotchModeAllowed(audioNotchModeAllowed);
-        if (!audioNotchModeAllowed) {
+        const bool modeAllowed = index >= 0;
+        audioEq.setNotchModeAllowed(modeAllowed);
+        if (!modeAllowed) {
             notchDragging = false;
             return;
         }
@@ -694,6 +694,7 @@ private:
             const float maxNotchFrequency = std::max(20.0f,
                 std::min(maxFrequency, bandwidth * ((selectedDemodID == RADIO_DEMOD_AM) ? 0.5f : 1.0f)));
             profile.frequency = std::clamp(profile.frequency, 20.0f, maxNotchFrequency);
+            audioEq.setNotchFrequency(profile.frequency);
             if (ImGui::SliderFloat(("Center frequency##audio_notch_freq_" + name).c_str(),
                                    &profile.frequency, 20.0f, maxNotchFrequency,
                                    "%.0f Hz", ImGuiSliderFlags_Logarithmic)) {
@@ -839,6 +840,7 @@ private:
         selectedDemod = demod;
         updateAudioEqualizerMode();
         audioEq.setNotchModeAllowed(false);
+        notchDragging = false;
 
         // Give the demodulator the most recent audio SR
         selectedDemod->AFSampRateChanged(audioSampleRate);
@@ -934,9 +936,8 @@ private:
             vfo->setSampleRate(ifSamplerate, bandwidth);
         }
 
-        // Configure bandwidth
+        // Configure bandwidth. setBandwidth() also applies the active notch profile.
         setBandwidth(bandwidth);
-        applyAudioNotchProfile();
 
         // Configure noise blanker
         nb.setRate(500.0 / ifSamplerate);
