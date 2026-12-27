@@ -144,7 +144,6 @@ static void testFullStopbandRejection() {
             TestBand{ 48000.0f, 100.0f, 20.0f, 4 },
             TestBand{ 48000.0f, 7000.0f, 10.0f, 3 }}) {
         const float low = band.center - band.width * 0.5f;
-        const float high = band.center + band.width * 0.5f;
         // Sample the complete visible stopband densely, including both edges.
         for (int point = 0; point <= 10; ++point) {
             const float frequency = low + band.width * static_cast<float>(point) / 10.0f;
@@ -170,7 +169,7 @@ static void testDcAndIqCenterRejection() {
 
     // A bar beginning above DC must leave the zero-frequency component intact.
     const double dcOutsideBar = dcResponseDb(48000.0f, 10.0f, 10.0f, 3, 1);
-    std::printf("DC outside a 5-15 Hz bar: %.3f dB\\n", dcOutsideBar);
+    std::printf("DC outside a 5-15 Hz bar: %.3f dB\n", dcOutsideBar);
     assert(dcOutsideBar > -0.25 && dcOutsideBar < 0.1);
     std::puts("OK: DC is rejected only when the displayed stopband actually includes zero");
 }
@@ -202,6 +201,36 @@ static void testTwoIndependentFilters() {
     std::puts("OK: two independent filters reject their own selected bands");
 }
 
+static double measureToneThroughNotch(radio::AudioNotchCore& notch,
+                                       float sampleRate, float frequencyHz) {
+    constexpr int blockSize = 257;
+    std::array<dsp::stereo_t, blockSize> input {};
+    std::array<dsp::stereo_t, blockSize> output {};
+    const int totalSamples = static_cast<int>(sampleRate * 2.0f);
+    const int measurementStart = static_cast<int>(sampleRate * 1.0f);
+    double outputEnergy = 0.0;
+    std::size_t measuredSamples = 0;
+
+    for (int offset = 0; offset < totalSamples; offset += blockSize) {
+        const int count = std::min(blockSize, totalSamples - offset);
+        for (int i = 0; i < count; ++i) {
+            const double phase = 2.0 * pi * frequencyHz * (offset + i) / sampleRate;
+            const float value = static_cast<float>(0.1 * std::sin(phase));
+            input[i] = { value, value };
+        }
+        notch.process(count, input.data(), output.data());
+        for (int i = 0; i < count; ++i) {
+            if (offset + i >= measurementStart) {
+                outputEnergy += static_cast<double>(output[i].l) * output[i].l;
+                ++measuredSamples;
+            }
+        }
+    }
+
+    const double outputRms = std::sqrt(outputEnergy / measuredSamples);
+    return 20.0 * std::log10(outputRms / (0.1 / std::sqrt(2.0)));
+}
+
 static void testRapidModeSwitchClearsPreviousFilterState() {
     radio::AudioNotchCore notch;
     notch.setSampleRate(48000.0f);
@@ -210,33 +239,23 @@ static void testRapidModeSwitchClearsPreviousFilterState() {
     notch.setModeAllowed(true);
     notch.setEnabled(true);
 
-    std::vector<float> beforeLeft, beforeRight;
-    processBlocks(notch, 48000.0f, 1000.0f, 60000,
-                  beforeLeft, beforeRight);
-    const double oldFilterRejection = 20.0 * std::log10(
-        rms(beforeLeft, 36000) / (0.1 / std::sqrt(2.0)));
+    const double oldFilterRejection =
+        measureToneThroughNotch(notch, 48000.0f, 1000.0f);
     assert(oldFilterRejection <= -100.0);
 
-    // Simulate a very fast mode change where no audio packet is processed
-    // while the mode is temporarily disallowed.
+    // No audio packet is processed while the mode is temporarily disallowed.
     notch.setModeAllowed(false);
     notch.setFrequency(3000.0f);
     notch.setModeAllowed(true);
 
-    std::vector<float> passLeft, passRight;
-    processBlocks(notch, 48000.0f, 1000.0f, 60000,
-                  passLeft, passRight);
-    const double passbandResponse = 20.0 * std::log10(
-        rms(passLeft, 36000) / (0.1 / std::sqrt(2.0)));
-    std::printf("1 kHz response after 1 kHz -> 3 kHz mode switch: %.3f dB\\n",
+    const double passbandResponse =
+        measureToneThroughNotch(notch, 48000.0f, 1000.0f);
+    std::printf("1 kHz response after 1 kHz -> 3 kHz mode switch: %.3f dB\n",
                 passbandResponse);
     assert(passbandResponse > -0.5 && passbandResponse < 0.5);
 
-    std::vector<float> newLeft, newRight;
-    processBlocks(notch, 48000.0f, 3000.0f, 60000,
-                  newLeft, newRight);
-    const double newFilterRejection = 20.0 * std::log10(
-        rms(newLeft, 36000) / (0.1 / std::sqrt(2.0)));
+    const double newFilterRejection =
+        measureToneThroughNotch(notch, 48000.0f, 3000.0f);
     assert(newFilterRejection <= -110.0);
     std::puts("OK: rapid mode changes discard stale filter state and restore smoothly");
 }
