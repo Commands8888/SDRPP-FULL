@@ -24,6 +24,12 @@
 
 ConfigManager config;
 
+struct AudioNotchProfile {
+    bool enabled = false;
+    float frequency = 1000.0f;
+    float bandwidth = 100.0f;
+};
+
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
 std::map<DeemphasisMode, double> deempTaus = {
@@ -80,12 +86,21 @@ public:
         selectedDemodID = config.conf[name]["selectedDemodId"];
         config.release(created);
         loadAudioEqualizerSettings();
+        loadAudioNotchSettings();
 
         // Initialize the VFO
         vfo = sigpath::vfoManager.createVFO(name, ImGui::WaterfallVFO::REF_CENTER, 0, 200000, 200000, 50000, 200000, false);
         onUserChangedBandwidthHandler.handler = vfoUserChangedBandwidthHandler;
         onUserChangedBandwidthHandler.ctx = this;
         vfo->wtfVFO->onUserChangedBandwidth.bindHandler(&onUserChangedBandwidthHandler);
+
+        // Register independent FFT overlay/input hooks for the audio notch marker.
+        notchFFTRedrawHandler.handler = audioNotchFFTRedrawHandler;
+        notchFFTRedrawHandler.ctx = this;
+        gui::waterfall.onFFTRedraw.bindHandler(&notchFFTRedrawHandler);
+        notchInputHandler.handler = audioNotchInputHandler;
+        notchInputHandler.ctx = this;
+        gui::waterfall.onInputProcess.bindHandler(&notchInputHandler);
 
         // Initialize IF DSP chain
         ifChainOutputChanged.ctx = this;
@@ -146,6 +161,8 @@ public:
     }
 
     ~RadioModule() {
+        gui::waterfall.onFFTRedraw.unbindHandler(&notchFFTRedrawHandler);
+        gui::waterfall.onInputProcess.unbindHandler(&notchInputHandler);
         core::modComManager.unregisterInterface(name);
         gui::menu.removeEntry(name);
         stream.stop();
@@ -338,6 +355,7 @@ private:
         }
 
         _this->drawAudioEqualizer();
+        _this->drawAudioNotch();
 
         // High pass
         if (_this->highPassAllowed) {
@@ -455,6 +473,81 @@ private:
         config.release(true);
     }
 
+    int audioNotchProfileIndex() const {
+        if (selectedDemodID == RADIO_DEMOD_AM) { return 0; }
+        if (selectedDemodID == RADIO_DEMOD_USB) { return 1; }
+        if (selectedDemodID == RADIO_DEMOD_LSB) { return 2; }
+        return -1;
+    }
+
+    const char* audioNotchProfileName(int index) const {
+        static const char* names[] = { "AM", "USB", "LSB" };
+        return (index >= 0 && index < 3) ? names[index] : "";
+    }
+
+    void loadAudioNotchSettings() {
+        config.acquire();
+        auto radioIt = config.conf.find(name);
+        if (radioIt != config.conf.end() && radioIt->is_object()) {
+            auto savedIt = radioIt->find("audioNotch");
+            if (savedIt != radioIt->end() && savedIt->is_object()) {
+                for (int i = 0; i < 3; ++i) {
+                    const auto profileIt = savedIt->find(audioNotchProfileName(i));
+                    if (profileIt == savedIt->end() || !profileIt->is_object()) { continue; }
+                    const auto& saved = *profileIt;
+                    auto enabled = saved.find("enabled");
+                    if (enabled != saved.end() && enabled->is_boolean()) {
+                        audioNotchProfiles[i].enabled = enabled->get<bool>();
+                    }
+                    auto frequency = saved.find("frequency");
+                    if (frequency != saved.end() && frequency->is_number()) {
+                        const float value = frequency->get<float>();
+                        if (std::isfinite(value)) {
+                            audioNotchProfiles[i].frequency = std::clamp(value, 20.0f, 18000.0f);
+                        }
+                    }
+                    auto bandwidth = saved.find("bandwidth");
+                    if (bandwidth != saved.end() && bandwidth->is_number()) {
+                        const float value = bandwidth->get<float>();
+                        if (std::isfinite(value)) {
+                            audioNotchProfiles[i].bandwidth = std::clamp(value, 10.0f, 1000.0f);
+                        }
+                    }
+                }
+            }
+        }
+        config.release();
+    }
+
+    void saveAudioNotchSettings() {
+        json saved = json::object();
+        for (int i = 0; i < 3; ++i) {
+            const auto& profile = audioNotchProfiles[i];
+            saved[audioNotchProfileName(i)] = {
+                { "enabled", profile.enabled },
+                { "frequency", profile.frequency },
+                { "bandwidth", profile.bandwidth }
+            };
+        }
+        config.acquire();
+        config.conf[name]["audioNotch"] = std::move(saved);
+        config.release(true);
+    }
+
+    void applyAudioNotchProfile() {
+        const int index = audioNotchProfileIndex();
+        audioNotchModeAllowed = index >= 0;
+        audioEq.setNotchModeAllowed(audioNotchModeAllowed);
+        if (!audioNotchModeAllowed) {
+            notchDragging = false;
+            return;
+        }
+        const auto& profile = audioNotchProfiles[index];
+        audioEq.setNotchFrequency(profile.frequency);
+        audioEq.setNotchBandwidth(profile.bandwidth);
+        audioEq.setNotchEnabled(profile.enabled);
+    }
+
     void updateAudioEqualizerMode() {
         bool allowed = selectedDemodID != RADIO_DEMOD_RAW;
 #ifdef SDRPP_FULL_DSD
@@ -463,6 +556,160 @@ private:
                   selectedDemodID != RADIO_DEMOD_OLDDSD;
 #endif
         audioEq.setModeAllowed(allowed);
+    }
+
+    static double mapAudioNotchFrequencyToRF(const RadioModule* module, double audioHz, int side) {
+        if (!module->vfo) { return 0.0; }
+        const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
+        if (module->selectedDemodID == RADIO_DEMOD_AM) {
+            return dial + (side < 0 ? -audioHz : audioHz);
+        }
+        if (module->selectedDemodID == RADIO_DEMOD_USB) {
+            return dial + audioHz;
+        }
+        return dial - audioHz;
+    }
+
+    static void audioNotchFFTRedrawHandler(ImGui::WaterFall::FFTRedrawArgs args, void* ctx) {
+        RadioModule* module = static_cast<RadioModule*>(ctx);
+        const int index = module->audioNotchProfileIndex();
+        if (!module->enabled || !module->vfo || index < 0) { return; }
+        const auto& profile = module->audioNotchProfiles[index];
+        if (!profile.enabled) { return; }
+
+        const int sides[2] = { -1, 1 };
+        const int count = (module->selectedDemodID == RADIO_DEMOD_AM) ? 2 : 1;
+        for (int i = 0; i < count; ++i) {
+            const int side = (count == 2) ? sides[i] : 1;
+            const double centerRF = mapAudioNotchFrequencyToRF(module, profile.frequency, side);
+            const double halfWidth = profile.bandwidth * 0.5;
+            const double leftRF = centerRF - halfWidth;
+            const double rightRF = centerRF + halfWidth;
+            if (rightRF < args.lowFreq || leftRF > args.highFreq) { continue; }
+
+            const float centerX = static_cast<float>(args.min.x +
+                (centerRF - args.lowFreq) * args.freqToPixelRatio);
+            const float leftX = static_cast<float>(args.min.x +
+                (leftRF - args.lowFreq) * args.freqToPixelRatio);
+            const float rightX = static_cast<float>(args.min.x +
+                (rightRF - args.lowFreq) * args.freqToPixelRatio);
+            const float clippedLeft = std::clamp(leftX, args.min.x, args.max.x);
+            const float clippedRight = std::clamp(rightX, args.min.x, args.max.x);
+            args.window->DrawList->AddRectFilled(
+                ImVec2(clippedLeft, args.min.y), ImVec2(clippedRight, args.max.y),
+                IM_COL32(255, 45, 45, 42));
+            args.window->DrawList->AddLine(
+                ImVec2(centerX, args.min.y), ImVec2(centerX, args.max.y),
+                IM_COL32(255, 55, 55, 235), 2.0f);
+        }
+    }
+
+    static void audioNotchInputHandler(ImGui::WaterFall::InputHandlerArgs args, void* ctx) {
+        RadioModule* module = static_cast<RadioModule*>(ctx);
+        const int index = module->audioNotchProfileIndex();
+        if (!module->enabled || !module->vfo || index < 0 ||
+            !module->audioNotchProfiles[index].enabled) {
+            module->notchDragging = false;
+            return;
+        }
+
+        auto& profile = module->audioNotchProfiles[index];
+        const ImVec2 mouse = ImGui::GetMousePos();
+        if (module->notchDragging) {
+            gui::waterfall.inputHandled = true;
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                module->notchDragging = false;
+                module->saveAudioNotchSettings();
+                return;
+            }
+        }
+        else {
+            if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                mouse.x < args.fftRectMin.x || mouse.x > args.fftRectMax.x ||
+                mouse.y < args.fftRectMin.y || mouse.y > args.fftRectMax.y) {
+                return;
+            }
+
+            const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
+            const double frequencyAtMouse = args.lowFreq +
+                (mouse.x - args.fftRectMin.x) * args.pixelToFreqRatio;
+            const double markerRight = mapAudioNotchFrequencyToRF(module, profile.frequency, 1);
+            const double markerLeft = mapAudioNotchFrequencyToRF(module, profile.frequency, -1);
+            const double rightPx = args.fftRectMin.x + (markerRight - args.lowFreq) * args.freqToPixelRatio;
+            const double leftPx = args.fftRectMin.x + (markerLeft - args.lowFreq) * args.freqToPixelRatio;
+            const bool hitRight = std::fabs(mouse.x - rightPx) <= 8.0f;
+            const bool hitLeft = (module->selectedDemodID == RADIO_DEMOD_AM) &&
+                                 std::fabs(mouse.x - leftPx) <= 8.0f;
+            if (!hitRight && !hitLeft) { return; }
+            module->notchDragSide = hitLeft ? -1 : 1;
+            module->notchDragging = true;
+            gui::waterfall.inputHandled = true;
+            (void)dial;
+            (void)frequencyAtMouse;
+        }
+
+        const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
+        const double rf = args.lowFreq + (mouse.x - args.fftRectMin.x) * args.pixelToFreqRatio;
+        double audioHz = 0.0;
+        if (module->selectedDemodID == RADIO_DEMOD_AM) {
+            audioHz = std::fabs(rf - dial);
+        }
+        else if (module->selectedDemodID == RADIO_DEMOD_USB) {
+            audioHz = rf - dial;
+        }
+        else {
+            audioHz = dial - rf;
+        }
+
+        const double maxAudioHz = std::max(20.0,
+            std::min(static_cast<double>(module->audioSampleRate) * 0.45,
+                     module->bandwidth * ((module->selectedDemodID == RADIO_DEMOD_AM) ? 0.5 : 1.0)));
+        profile.frequency = static_cast<float>(std::clamp(audioHz, 20.0, maxAudioHz));
+        module->audioEq.setNotchFrequency(profile.frequency);
+    }
+
+    void drawAudioNotch() {
+        const int profileIndex = audioNotchProfileIndex();
+        const bool modeAllowed = profileIndex >= 0;
+        const std::string treeLabel = "Audio Notch (single filter)##audio_notch_" + name;
+        if (!ImGui::TreeNode(treeLabel.c_str())) { return; }
+
+        if (!modeAllowed) {
+            ImGui::TextDisabled("Available only in AM, USB and LSB");
+        }
+
+        ImGui::BeginDisabled(!modeAllowed);
+        if (modeAllowed) {
+            auto& profile = audioNotchProfiles[profileIndex];
+            bool changed = false;
+            const std::string enabledLabel = "Enable##audio_notch_enable_" + name;
+            if (ImGui::Checkbox(enabledLabel.c_str(), &profile.enabled)) {
+                audioEq.setNotchEnabled(profile.enabled);
+                changed = true;
+            }
+            const float maxFrequency = std::max(20.0f, std::min(
+                18000.0f, static_cast<float>(audioSampleRate) * 0.45f));
+            const float maxNotchFrequency = std::max(20.0f,
+                std::min(maxFrequency, bandwidth * ((selectedDemodID == RADIO_DEMOD_AM) ? 0.5f : 1.0f)));
+            profile.frequency = std::clamp(profile.frequency, 20.0f, maxNotchFrequency);
+            if (ImGui::SliderFloat(("Center frequency##audio_notch_freq_" + name).c_str(),
+                                   &profile.frequency, 20.0f, maxNotchFrequency,
+                                   "%.0f Hz", ImGuiSliderFlags_Logarithmic)) {
+                audioEq.setNotchFrequency(profile.frequency);
+                changed = true;
+            }
+            if (ImGui::SliderFloat(("Width##audio_notch_width_" + name).c_str(),
+                                   &profile.bandwidth, 10.0f, 500.0f, "%.0f Hz",
+                                   ImGuiSliderFlags_Logarithmic)) {
+                audioEq.setNotchBandwidth(profile.bandwidth);
+                changed = true;
+            }
+            ImGui::TextDisabled("Fixed depth target: -110 dB or better");
+            ImGui::TextDisabled("Drag the red marker in the FFT to tune the notch");
+            if (changed) { saveAudioNotchSettings(); }
+        }
+        ImGui::EndDisabled();
+        ImGui::TreePop();
     }
 
     void drawAudioEqualizer() {
@@ -589,6 +836,7 @@ private:
         }
         selectedDemod = demod;
         updateAudioEqualizerMode();
+        applyAudioNotchProfile();
 
         // Give the demodulator the most recent audio SR
         selectedDemod->AFSampRateChanged(audioSampleRate);
@@ -1035,6 +1283,8 @@ private:
 
     // Handlers
     EventHandler<double> onUserChangedBandwidthHandler;
+    EventHandler<ImGui::WaterFall::FFTRedrawArgs> notchFFTRedrawHandler;
+    EventHandler<ImGui::WaterFall::InputHandlerArgs> notchInputHandler;
     EventHandler<float> srChangeHandler;
     EventHandler<dsp::stream<dsp::complex_t>*> ifChainOutputChanged;
     EventHandler<dsp::stream<dsp::stereo_t>*> afChainOutputChanged;
@@ -1058,6 +1308,10 @@ private:
     dsp::filter::Deemphasis<dsp::stereo_t> deemp;
     radio::AudioEqualizerProcessor audioEq;
     radio::AudioEQSettings audioEqSettings;
+    std::array<AudioNotchProfile, 3> audioNotchProfiles {};
+    bool audioNotchModeAllowed = false;
+    bool notchDragging = false;
+    int notchDragSide = 1;
 
     SinkManager::Stream stream;
 

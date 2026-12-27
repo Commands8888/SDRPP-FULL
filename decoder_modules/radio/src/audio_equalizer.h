@@ -2,6 +2,7 @@
 
 #include <dsp/processor.h>
 #include <dsp/types.h>
+#include "audio_notch.h"
 
 #include <algorithm>
 #include <array>
@@ -251,14 +252,33 @@ namespace radio {
 
         void setSampleRate(float sampleRate) {
             core.setSampleRate(sampleRate);
+            notchCore.setSampleRate(sampleRate);
         }
 
         void setModeAllowed(bool allowed) {
             core.setModeAllowed(allowed);
         }
 
+        void setNotchEnabled(bool enabled) {
+            notchCore.setEnabled(enabled);
+        }
+
+        void setNotchModeAllowed(bool allowed) {
+            notchCore.setModeAllowed(allowed);
+        }
+
+        void setNotchFrequency(float frequencyHz) {
+            notchCore.setFrequency(frequencyHz);
+        }
+
+        void setNotchBandwidth(float bandwidthHz) {
+            notchCore.setBandwidth(bandwidthHz);
+        }
+
         int process(int count, const dsp::stereo_t* input, dsp::stereo_t* output) {
             core.process(count, input, output);
+            // Run the manual notch in-place after EQ on this same DSP thread.
+            notchCore.process(count, output, output);
             return count;
         }
 
@@ -266,6 +286,7 @@ namespace radio {
 
     private:
         AudioEqualizerCore core;
+        AudioNotchCore notchCore;
     };
 
 }
