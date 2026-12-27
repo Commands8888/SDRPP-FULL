@@ -1,4 +1,4 @@
-#include "audio_equalizer.h"
+#include "audio_notch.h"
 
 #include <algorithm>
 #include <array>
@@ -86,18 +86,20 @@ static double dcResponseDb(float sampleRate, float centerHz, float bandwidthHz,
 }
 
 static double twoFilterResponseDb(float sampleRate, float testHz) {
-    radio::AudioEqualizerProcessor processor;
-    processor.setSampleRate(sampleRate);
-    processor.setNotchModeAllowed(true);
-    processor.setNotchEnabled(0, true);
-    processor.setNotchFrequency(0, 1000.0f);
-    processor.setNotchBandwidth(0, 100.0f);
-    processor.setNotchEnabled(1, true);
-    processor.setNotchFrequency(1, 3000.0f);
-    processor.setNotchBandwidth(1, 100.0f);
+    radio::AudioNotchCore first;
+    radio::AudioNotchCore second;
+    for (auto* filter : { &first, &second }) {
+        filter->setSampleRate(sampleRate);
+        filter->setBandwidth(100.0f);
+        filter->setModeAllowed(true);
+        filter->setEnabled(true);
+    }
+    first.setFrequency(1000.0f);
+    second.setFrequency(3000.0f);
 
     constexpr int blockSize = 257;
     std::array<dsp::stereo_t, blockSize> input {};
+    std::array<dsp::stereo_t, blockSize> middle {};
     std::array<dsp::stereo_t, blockSize> output {};
     const int totalSamples = static_cast<int>(sampleRate * 3.0f);
     const int measurementStart = static_cast<int>(sampleRate * 1.0f);
@@ -111,7 +113,8 @@ static double twoFilterResponseDb(float sampleRate, float testHz) {
             const float value = static_cast<float>(0.1 * std::sin(phase));
             input[i] = { value, value };
         }
-        processor.process(count, input.data(), output.data());
+        first.process(count, input.data(), middle.data());
+        second.process(count, middle.data(), output.data());
         for (int i = 0; i < count; ++i) {
             if (offset + i >= measurementStart) {
                 outputEnergy += static_cast<double>(output[i].l) * output[i].l;
