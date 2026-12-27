@@ -566,7 +566,7 @@ private:
     static float audioNotchStopbandLow(const AudioNotchBandProfile& band) {
         const float requestedLow = std::max(0.0f, band.frequency - band.bandwidth * 0.5f);
         // A band close to DC uses a DC-connected high-pass response.
-        return requestedLow <= audioNotchGuard(band.bandwidth) ? 0.0f : requestedLow;
+        return requestedLow <= 0.01f ? 0.0f : requestedLow;
     }
 
     static float maximumAudioNotchCenter(float sampleRate, float width) {

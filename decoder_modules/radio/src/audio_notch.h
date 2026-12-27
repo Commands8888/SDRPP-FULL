@@ -196,7 +196,7 @@ namespace radio {
 
         static float clampFrequency(float value, float bandwidth, float sampleRate) {
             if (!std::isfinite(value)) { value = 1000.0f; }
-            const float guard = std::max(2.0f, bandwidth * 0.1f);
+            const float guard = std::max(10.0f, bandwidth);
             const float upperLimit = std::min(18000.0f, sampleRate * 0.45f);
             const float maximumCenter = std::max(
                 0.0f, upperLimit - bandwidth * 0.5f - guard);
@@ -523,7 +523,7 @@ namespace radio {
 
             // When the requested band is too close to DC for an independent
             // low-frequency passband, treat it as a DC-connected stopband.
-            if (stopLow <= guard) {
+            if (stopLow <= 0.01) {
                 return designHighPass(sampleRate, std::max(0.01, stopHigh), guard);
             }
             return designBandStop(sampleRate, stopLow, stopHigh, guard);
