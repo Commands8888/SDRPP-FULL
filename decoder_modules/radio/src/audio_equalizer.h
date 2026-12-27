@@ -243,7 +243,7 @@ namespace radio {
     public:
         void init(dsp::stream<dsp::stereo_t>* input, float sampleRate) {
             core.setSampleRate(sampleRate);
-            notchCore.setSampleRate(sampleRate);
+            for (auto& notch : notchCores) { notch.setSampleRate(sampleRate); }
             base_type::init(input);
         }
 
@@ -253,33 +253,39 @@ namespace radio {
 
         void setSampleRate(float sampleRate) {
             core.setSampleRate(sampleRate);
-            notchCore.setSampleRate(sampleRate);
+            for (auto& notch : notchCores) { notch.setSampleRate(sampleRate); }
         }
 
         void setModeAllowed(bool allowed) {
             core.setModeAllowed(allowed);
         }
 
-        void setNotchEnabled(bool enabled) {
-            notchCore.setEnabled(enabled);
+        void setNotchEnabled(int filterIndex, bool enabled) {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(notchCores.size())) {
+                notchCores[filterIndex].setEnabled(enabled);
+            }
         }
 
         void setNotchModeAllowed(bool allowed) {
-            notchCore.setModeAllowed(allowed);
+            for (auto& notch : notchCores) { notch.setModeAllowed(allowed); }
         }
 
-        void setNotchFrequency(float frequencyHz) {
-            notchCore.setFrequency(frequencyHz);
+        void setNotchFrequency(int filterIndex, float frequencyHz) {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(notchCores.size())) {
+                notchCores[filterIndex].setFrequency(frequencyHz);
+            }
         }
 
-        void setNotchBandwidth(float bandwidthHz) {
-            notchCore.setBandwidth(bandwidthHz);
+        void setNotchBandwidth(int filterIndex, float bandwidthHz) {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(notchCores.size())) {
+                notchCores[filterIndex].setBandwidth(bandwidthHz);
+            }
         }
 
         int process(int count, const dsp::stereo_t* input, dsp::stereo_t* output) {
             core.process(count, input, output);
             // Run the manual notch in-place after EQ on this same DSP thread.
-            notchCore.process(count, output, output);
+            for (auto& notch : notchCores) { notch.process(count, output, output); }
             return count;
         }
 
@@ -287,7 +293,7 @@ namespace radio {
 
     private:
         AudioEqualizerCore core;
-        AudioNotchCore notchCore;
+        std::array<AudioNotchCore, 2> notchCores {};
     };
 
 }
