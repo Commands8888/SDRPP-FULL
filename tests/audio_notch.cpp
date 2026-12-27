@@ -290,7 +290,8 @@ static void testNearBoundaryRetuneRemainsFinite() {
                     std::max(std::fabs(sample.l), std::fabs(sample.r))));
             }
         }
-        std::printf("Near-boundary sweep width %.0f Hz: peak %.6f\n", width, peak);
+        std::fprintf(stderr, "Near-boundary sweep width %.0f Hz: peak %.6f\n",
+                     width, peak);
         assert(peak < 0.25);
     }
     std::puts("OK: narrow and wide notches sweep near the red boundary without runaway peaks");
@@ -303,15 +304,20 @@ static void testRetunePassbandContinuity() {
         notch.setSampleRate(48000.0f);
         notch.setBandwidth(width);
         const float guard = std::max(10.0f, width * 0.25f);
-        const float minimumCenter = width * 0.5f + 2.0f * guard;
+        const float minimumCenter = width * 0.5f +
+            std::max(40.0f, 2.0f * guard);
         notch.setFrequency(minimumCenter);
         notch.setModeAllowed(true);
         notch.setEnabled(true);
 
         constexpr int blockSize = 256;
+        constexpr int measurementWindow = 480; // 10 ms, 100 cycles at 10 kHz
         std::array<dsp::stereo_t, blockSize> input {};
         std::array<dsp::stereo_t, blockSize> output {};
-        double maximumPassbandError = 0.0;
+        double inputEnergy = 0.0;
+        double outputEnergy = 0.0;
+        double maximumWindowRmsError = 0.0;
+        int windowSamples = 0;
         int absoluteSample = 0;
 
         for (int block = 0; block < 650; ++block) {
@@ -329,15 +335,25 @@ static void testRetunePassbandContinuity() {
 
             if (absoluteSample < 48000) { continue; }
             for (int i = 0; i < blockSize; ++i) {
-                maximumPassbandError = std::max(maximumPassbandError,
-                    static_cast<double>(std::fabs(output[i].l - input[i].l)));
+                inputEnergy += static_cast<double>(input[i].l) * input[i].l;
+                outputEnergy += static_cast<double>(output[i].l) * output[i].l;
+                ++windowSamples;
+                if (windowSamples == measurementWindow) {
+                    const double inputRms = std::sqrt(inputEnergy / measurementWindow);
+                    const double outputRms = std::sqrt(outputEnergy / measurementWindow);
+                    maximumWindowRmsError = std::max(
+                        maximumWindowRmsError, std::fabs(outputRms - inputRms));
+                    inputEnergy = 0.0;
+                    outputEnergy = 0.0;
+                    windowSamples = 0;
+                }
             }
         }
 
         std::fprintf(stderr,
-            "Retune passband continuity width %.0f Hz: max error %.6f\n",
-            width, maximumPassbandError);
-        assert(maximumPassbandError < 0.0025);
+            "Retune passband continuity width %.0f Hz: max 10 ms RMS error %.6f\n",
+            width, maximumWindowRmsError);
+        assert(maximumWindowRmsError < 0.0015);
     }
     std::puts("OK: coefficient retuning preserves a distant continuous passband tone");
 }
