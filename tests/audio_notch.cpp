@@ -294,6 +294,51 @@ static void testNearBoundaryRetuneRemainsFinite() {
     std::puts("OK: narrow and wide notches sweep near the red boundary without runaway peaks");
 }
 
+
+static void testRetunePassbandContinuity() {
+    for (const float width : { 10.0f, 500.0f }) {
+        radio::AudioNotchCore notch;
+        notch.setSampleRate(48000.0f);
+        notch.setBandwidth(width);
+        const float guard = std::max(10.0f, width * 0.25f);
+        const float minimumCenter = width * 0.5f + 2.0f * guard;
+        notch.setFrequency(minimumCenter);
+        notch.setModeAllowed(true);
+        notch.setEnabled(true);
+
+        constexpr int blockSize = 256;
+        std::array<dsp::stereo_t, blockSize> input {};
+        std::array<dsp::stereo_t, blockSize> output {};
+        double maximumPassbandError = 0.0;
+        int absoluteSample = 0;
+
+        for (int block = 0; block < 650; ++block) {
+            const float progress = (block < 325)
+                ? static_cast<float>(block) / 324.0f
+                : static_cast<float>(649 - block) / 324.0f;
+            notch.setFrequency(minimumCenter + progress * 1800.0f);
+
+            for (int i = 0; i < blockSize; ++i, ++absoluteSample) {
+                const float expected = static_cast<float>(
+                    0.1 * std::sin(2.0 * pi * 10000.0 * absoluteSample / 48000.0));
+                input[i] = { expected, expected };
+            }
+            notch.process(blockSize, input.data(), output.data());
+
+            if (absoluteSample < 48000) { continue; }
+            for (int i = 0; i < blockSize; ++i) {
+                maximumPassbandError = std::max(maximumPassbandError,
+                    static_cast<double>(std::fabs(output[i].l - input[i].l)));
+            }
+        }
+
+        std::printf("Retune passband continuity width %.0f Hz: max error %.6f\n",
+                    width, maximumPassbandError);
+        assert(maximumPassbandError < 0.0025);
+    }
+    std::puts("OK: coefficient retuning preserves a distant continuous passband tone");
+}
+
 static void testTwoIndependentFilters() {
     const double firstBand = twoFilterResponseDb(48000.0f, 1000.0f);
     const double secondBand = twoFilterResponseDb(48000.0f, 3000.0f);
@@ -506,6 +551,7 @@ int main() {
     testDemodulatorBoundaryGuard();
     testIndependentAMSidebandIQNotches();
     testNearBoundaryRetuneRemainsFinite();
+    testRetunePassbandContinuity();
     testPassbandAndTransitionGuard();
     testTwoIndependentFilters();
     testRapidModeSwitchClearsPreviousFilterState();
