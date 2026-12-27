@@ -162,8 +162,10 @@ static void testFullStopbandRejection() {
 static void testDemodulatorBoundaryGuard() {
     const double minimumCenter = 45.0;
     const double dcResponse = dcResponseDb(48000.0f, minimumCenter, 10.0f, 3, 1);
+    // Low-frequency poles have a longer settling time; measure only after
+    // a full three-second warm-up so the assertion reflects steady-state rejection.
     const double centerRejection = responseDb(
-        48000.0f, minimumCenter, 10.0f, minimumCenter, 3, 1);
+        48000.0f, minimumCenter, 10.0f, minimumCenter, 5, 3);
     std::printf("Boundary DC: %.3f dB; notch center: %.2f dB\n",
                 dcResponse, centerRejection);
     assert(dcResponse > -0.25 && dcResponse < 0.1);
