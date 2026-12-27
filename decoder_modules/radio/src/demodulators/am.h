@@ -1,6 +1,8 @@
 #pragma once
 #include "../demod.h"
 #include <dsp/demod/am.h>
+#include "../audio_notch.h"
+#include <array>
 
 namespace demod {
     class AM : public Demodulator {
@@ -36,6 +38,10 @@ namespace demod {
 
             // Define structure
             demod.init(input, (dsp::demod::AM<dsp::stereo_t>::AGCMode)agcMode, bandwidth, agcAttack / getIFSampleRate(), agcDecay / getIFSampleRate(), 100.0 / getIFSampleRate(), getIFSampleRate());
+            for (auto& notch : amIQNotches) {
+                notch.setSampleRate(static_cast<float>(getIFSampleRate()));
+            }
+            demod.setIQPreprocessor(&AM::processIQNotches, this);
             demod.setAGCGain(powf(10.0f, agcGain / 20.0f));
             demod.setAGCMaxGain(powf(10.0f, agcThreshold / 20.0f));
         }
@@ -93,6 +99,25 @@ namespace demod {
 
         void setBandwidth(double bandwidth) { demod.setBandwidth(bandwidth); }
 
+        void setAMNotchModeAllowed(bool allowed) override {
+            for (auto& notch : amIQNotches) { notch.setModeAllowed(allowed); }
+        }
+        void setAMNotchEnabled(int filterIndex, bool enabled) override {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(amIQNotches.size())) {
+                amIQNotches[filterIndex].setEnabled(enabled);
+            }
+        }
+        void setAMNotchFrequency(int filterIndex, float frequencyHz) override {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(amIQNotches.size())) {
+                amIQNotches[filterIndex].setFrequency(frequencyHz);
+            }
+        }
+        void setAMNotchBandwidth(int filterIndex, float bandwidthHz) override {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(amIQNotches.size())) {
+                amIQNotches[filterIndex].setBandwidth(bandwidthHz);
+            }
+        }
+
         void setInput(dsp::stream<dsp::complex_t>* input) { demod.setInput(input); }
 
         void AFSampRateChanged(double newSR) {}
@@ -118,7 +143,16 @@ namespace demod {
         dsp::stream<dsp::stereo_t>* getOutput() { return &demod.out; }
 
     private:
+        static void processIQNotches(void* context, int count,
+                                     const dsp::complex_t* input,
+                                     dsp::complex_t* output) {
+            AM* self = static_cast<AM*>(context);
+            self->amIQNotches[0].processIQ(count, input, output, -1);
+            self->amIQNotches[1].processIQ(count, output, output, +1);
+        }
+
         dsp::demod::AM<dsp::stereo_t> demod;
+        std::array<radio::AudioNotchCore, 2> amIQNotches {};
 
         int agcMode = dsp::demod::AM<dsp::stereo_t>::AGCMode::AUDIO;
         float agcGain = 0.0f;

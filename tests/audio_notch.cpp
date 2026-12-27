@@ -159,19 +159,16 @@ static void testFullStopbandRejection() {
     std::puts("OK: the complete displayed stopband reaches at least 110 dB rejection");
 }
 
-static void testDcAndIqCenterRejection() {
-    const double dcRejection = dcResponseDb(48000.0f, 0.0f, 10.0f, 3, 1);
-    const double edgeRejection = responseDb(48000.0f, 0.0f, 10.0f, 5.0f, 3, 1);
-    std::printf("DC rejection: %.2f dB, 5 Hz edge rejection: %.2f dB\n",
-                dcRejection, edgeRejection);
-    assert(dcRejection <= -110.0);
-    assert(edgeRejection <= -110.0);
-
-    // A bar beginning above DC must leave the zero-frequency component intact.
-    const double dcOutsideBar = dcResponseDb(48000.0f, 10.0f, 10.0f, 3, 1);
-    std::printf("DC outside a 5-15 Hz bar: %.3f dB\n", dcOutsideBar);
-    assert(dcOutsideBar > -0.25 && dcOutsideBar < 0.1);
-    std::puts("OK: DC is rejected only when the displayed stopband actually includes zero");
+static void testDemodulatorBoundaryGuard() {
+    const double minimumCenter = 25.0;
+    const double dcResponse = dcResponseDb(48000.0f, minimumCenter, 10.0f, 3, 1);
+    const double centerRejection = responseDb(
+        48000.0f, minimumCenter, 10.0f, minimumCenter, 3, 1);
+    std::printf("Boundary DC: %.3f dB; notch center: %.2f dB\n",
+                dcResponse, centerRejection);
+    assert(dcResponse > -0.25 && dcResponse < 0.1);
+    assert(centerRejection <= -110.0);
+    std::puts("OK: the notch remains separated from the demodulator boundary");
 }
 
 static void testPassbandAndTransitionGuard() {
@@ -189,6 +186,112 @@ static void testPassbandAndTransitionGuard() {
     assert(lowerFar > -0.25 && lowerFar < 0.1);
     assert(upperFar > -0.25 && upperFar < 0.1);
     std::puts("OK: the transition is outside the selected band and distant audio is preserved");
+}
+
+
+static double measureIQToneThroughNotch(radio::AudioNotchCore& notch,
+                                        float sampleRate, float frequencyHz,
+                                        int sidebandSign) {
+    constexpr int blockSize = 257;
+    std::array<dsp::complex_t, blockSize> input {};
+    std::array<dsp::complex_t, blockSize> output {};
+    const int totalSamples = static_cast<int>(sampleRate * 2.0f);
+    const int measurementStart = static_cast<int>(sampleRate);
+    double energy = 0.0;
+    std::size_t samples = 0;
+    for (int offset = 0; offset < totalSamples; offset += blockSize) {
+        const int count = std::min(blockSize, totalSamples - offset);
+        for (int i = 0; i < count; ++i) {
+            const double phase = 2.0 * pi * frequencyHz * (offset + i) / sampleRate;
+            input[i] = {
+                static_cast<float>(0.1 * std::cos(phase)),
+                static_cast<float>(0.1 * std::sin(phase))
+            };
+        }
+        notch.processIQ(count, input.data(), output.data(), sidebandSign);
+        for (int i = 0; i < count; ++i) {
+            if (offset + i >= measurementStart) {
+                energy += static_cast<double>(output[i].re) * output[i].re +
+                          static_cast<double>(output[i].im) * output[i].im;
+                ++samples;
+            }
+        }
+    }
+    return 20.0 * std::log10(std::sqrt(energy / samples) / 0.1);
+}
+
+static void testIndependentAMSidebandIQNotches() {
+    constexpr float sampleRate = 15000.0f;
+    constexpr float offsetHz = 3000.0f;
+    constexpr float widthHz = 100.0f;
+
+    radio::AudioNotchCore lower;
+    lower.setSampleRate(sampleRate);
+    lower.setFrequency(offsetHz);
+    lower.setBandwidth(widthHz);
+    lower.setModeAllowed(true);
+    lower.setEnabled(true);
+    const double lowerRejected = measureIQToneThroughNotch(lower, sampleRate, -offsetHz, -1);
+    const double upperPreserved = measureIQToneThroughNotch(lower, sampleRate, +offsetHz, -1);
+    const double carrierPreserved = measureIQToneThroughNotch(lower, sampleRate, 0.0f, -1);
+    std::printf("AM lower IQ notch: lower %.2f dB, upper %.2f dB, carrier %.2f dB\n",
+                lowerRejected, upperPreserved, carrierPreserved);
+    assert(lowerRejected <= -110.0);
+    assert(upperPreserved > -0.5 && upperPreserved < 0.5);
+    assert(carrierPreserved > -0.5 && carrierPreserved < 0.5);
+
+    radio::AudioNotchCore upper;
+    upper.setSampleRate(sampleRate);
+    upper.setFrequency(offsetHz);
+    upper.setBandwidth(widthHz);
+    upper.setModeAllowed(true);
+    upper.setEnabled(true);
+    const double upperRejected = measureIQToneThroughNotch(upper, sampleRate, +offsetHz, +1);
+    const double lowerPreserved = measureIQToneThroughNotch(upper, sampleRate, -offsetHz, +1);
+    std::printf("AM upper IQ notch: upper %.2f dB, lower %.2f dB\n",
+                upperRejected, lowerPreserved);
+    assert(upperRejected <= -110.0);
+    assert(lowerPreserved > -0.5 && lowerPreserved < 0.5);
+    std::puts("OK: AM IQ filters independently reject the lower and upper sidebands");
+}
+
+static void testNearBoundaryRetuneRemainsFinite() {
+    for (const float width : { 10.0f, 500.0f }) {
+        radio::AudioNotchCore notch;
+        notch.setSampleRate(48000.0f);
+        notch.setBandwidth(width);
+        const float guard = std::max(10.0f, width * 0.25f);
+        const float minimumCenter = width * 0.5f + 2.0f * guard;
+        notch.setFrequency(minimumCenter);
+        notch.setModeAllowed(true);
+        notch.setEnabled(true);
+
+        constexpr int blockSize = 256;
+        std::array<dsp::stereo_t, blockSize> input {};
+        std::array<dsp::stereo_t, blockSize> output {};
+        double peak = 0.0;
+        int absoluteSample = 0;
+        for (int block = 0; block < 500; ++block) {
+            const float progress = (block < 250)
+                ? static_cast<float>(block) / 249.0f
+                : static_cast<float>(499 - block) / 249.0f;
+            notch.setFrequency(minimumCenter + progress * 1800.0f);
+            for (int i = 0; i < blockSize; ++i, ++absoluteSample) {
+                const float value = static_cast<float>(
+                    0.1 * std::sin(2.0 * pi * 1200.0 * absoluteSample / 48000.0));
+                input[i] = { value, value };
+            }
+            notch.process(blockSize, input.data(), output.data());
+            for (const auto& sample : output) {
+                assert(std::isfinite(sample.l) && std::isfinite(sample.r));
+                peak = std::max(peak, static_cast<double>(
+                    std::max(std::fabs(sample.l), std::fabs(sample.r))));
+            }
+        }
+        std::printf("Near-boundary sweep width %.0f Hz: peak %.6f\n", width, peak);
+        assert(peak < 0.25);
+    }
+    std::puts("OK: narrow and wide notches sweep near the red boundary without runaway peaks");
 }
 
 static void testTwoIndependentFilters() {
@@ -400,7 +503,9 @@ static void testRateChangesAndParameterConcurrency() {
 
 int main() {
     testFullStopbandRejection();
-    testDcAndIqCenterRejection();
+    testDemodulatorBoundaryGuard();
+    testIndependentAMSidebandIQNotches();
+    testNearBoundaryRetuneRemainsFinite();
     testPassbandAndTransitionGuard();
     testTwoIndependentFilters();
     testRapidModeSwitchClearsPreviousFilterState();
