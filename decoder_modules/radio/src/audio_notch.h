@@ -8,6 +8,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 
@@ -27,7 +28,11 @@ namespace radio {
         }
 
         void setModeAllowed(bool allowed) {
-            modeAllowed.store(allowed, std::memory_order_relaxed);
+            const bool previous = modeAllowed.exchange(
+                allowed, std::memory_order_relaxed);
+            if (previous != allowed) {
+                resetGeneration.fetch_add(1, std::memory_order_relaxed);
+            }
         }
 
         void setFrequency(float frequencyHz) {
@@ -51,7 +56,11 @@ namespace radio {
         void process(int count, const dsp::stereo_t* input, dsp::stereo_t* output) {
             if (count <= 0 || input == nullptr || output == nullptr) { return; }
 
-            if (!modeAllowed.load(std::memory_order_relaxed)) {
+            const bool allowed = modeAllowed.load(std::memory_order_relaxed);
+            const std::uint32_t generation =
+                resetGeneration.load(std::memory_order_relaxed);
+            if (!allowed) {
+                appliedResetGeneration = generation;
                 resetRuntimeState();
                 copyDry(count, input, output);
                 return;
@@ -70,6 +79,20 @@ namespace radio {
                 wetMix = 0.0f;
                 rampTargetEnabled = false;
                 rampSamplesRemaining = 0;
+            }
+
+            // A mode/profile change can happen entirely between two audio
+            // packets. The generation counter guarantees the next packet
+            // discards old delay state and starts with the new profile.
+            if (generation != appliedResetGeneration) {
+                appliedResetGeneration = generation;
+                currentBandwidth = clampBandwidth(
+                    requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
+                currentFrequency = clampFrequency(
+                    requestedFrequency.load(std::memory_order_relaxed),
+                    currentBandwidth, sampleRate);
+                designCurrentFilter(sampleRate);
+                resetRuntimeState();
             }
 
             const bool enabled = requestedEnabled.load(std::memory_order_relaxed);
@@ -584,12 +607,14 @@ namespace radio {
 
         std::atomic<bool> requestedEnabled { false };
         std::atomic<bool> modeAllowed { false };
+        std::atomic<std::uint32_t> resetGeneration { 0 };
         std::atomic<float> requestedFrequency { 1000.0f };
         std::atomic<float> requestedBandwidth { 100.0f };
         std::atomic<float> requestedSampleRate { 48000.0f };
 
         // The state below is exclusively owned by the existing DSP process thread.
         float appliedSampleRate = 0.0f;
+        std::uint32_t appliedResetGeneration = 0;
         float currentFrequency = 1000.0f;
         float currentBandwidth = 100.0f;
         float wetMix = 0.0f;

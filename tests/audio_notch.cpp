@@ -202,6 +202,45 @@ static void testTwoIndependentFilters() {
     std::puts("OK: two independent filters reject their own selected bands");
 }
 
+static void testRapidModeSwitchClearsPreviousFilterState() {
+    radio::AudioNotchCore notch;
+    notch.setSampleRate(48000.0f);
+    notch.setFrequency(1000.0f);
+    notch.setBandwidth(100.0f);
+    notch.setModeAllowed(true);
+    notch.setEnabled(true);
+
+    std::vector<float> beforeLeft, beforeRight;
+    processBlocks(notch, 48000.0f, 1000.0f, 60000,
+                  beforeLeft, beforeRight);
+    const double oldFilterRejection = 20.0 * std::log10(
+        rms(beforeLeft, 36000) / (0.1 / std::sqrt(2.0)));
+    assert(oldFilterRejection <= -100.0);
+
+    // Simulate a very fast mode change where no audio packet is processed
+    // while the mode is temporarily disallowed.
+    notch.setModeAllowed(false);
+    notch.setFrequency(3000.0f);
+    notch.setModeAllowed(true);
+
+    std::vector<float> passLeft, passRight;
+    processBlocks(notch, 48000.0f, 1000.0f, 60000,
+                  passLeft, passRight);
+    const double passbandResponse = 20.0 * std::log10(
+        rms(passLeft, 36000) / (0.1 / std::sqrt(2.0)));
+    std::printf("1 kHz response after 1 kHz -> 3 kHz mode switch: %.3f dB\\n",
+                passbandResponse);
+    assert(passbandResponse > -0.5 && passbandResponse < 0.5);
+
+    std::vector<float> newLeft, newRight;
+    processBlocks(notch, 48000.0f, 3000.0f, 60000,
+                  newLeft, newRight);
+    const double newFilterRejection = 20.0 * std::log10(
+        rms(newLeft, 36000) / (0.1 / std::sqrt(2.0)));
+    assert(newFilterRejection <= -110.0);
+    std::puts("OK: rapid mode changes discard stale filter state and restore smoothly");
+}
+
 static void testExactDryBypassAndModeGate() {
     radio::AudioNotchCore notch;
     std::array<dsp::stereo_t, 257> input {};
@@ -345,6 +384,7 @@ int main() {
     testDcAndIqCenterRejection();
     testPassbandAndTransitionGuard();
     testTwoIndependentFilters();
+    testRapidModeSwitchClearsPreviousFilterState();
     testExactDryBypassAndModeGate();
     testSmoothToggleAndRestoredExactAudio();
     testInPlaceAndStereoIndependence();
