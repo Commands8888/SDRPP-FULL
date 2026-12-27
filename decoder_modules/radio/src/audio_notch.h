@@ -117,7 +117,6 @@ namespace radio {
                 targetBandwidth, sampleRate);
 
             if (!enabled && wetMix == 0.0f) {
-                for (int i = 0; i < count; ++i) { rememberAudioSample(input[i]); }
                 if (std::fabs(targetFrequency - currentFrequency) > 1.0e-4f ||
                     std::fabs(targetBandwidth - currentBandwidth) > 1.0e-4f) {
                     currentFrequency = targetFrequency;
@@ -149,7 +148,6 @@ namespace radio {
 
                 for (int i = 0; i < chunk; ++i) {
                     const dsp::stereo_t dry = input[offset + i];
-                    rememberAudioSample(dry);
                     double wetLeft = filterSample(dry.l, leftState);
                     double wetRight = filterSample(dry.r, rightState);
 
@@ -345,7 +343,6 @@ namespace radio {
         static constexpr int maxRoots = maxPrototypeOrder * 2;
         static constexpr int maxSections = maxPrototypeOrder;
         static constexpr int parameterUpdateSamples = 128;
-        static constexpr int retuneHistorySamples = 4096;
         static constexpr float transitionSeconds = 0.008f;
         static constexpr float filterRetuneSeconds = 0.020f;
         static constexpr float parameterSmoothingSeconds = 0.012f;
@@ -759,9 +756,10 @@ namespace radio {
             if (candidateCount > 0) {
                 pendingSections = sections;
                 pendingSectionCount = candidateCount;
-                pendingLeftState = {};
-                pendingRightState = {};
-                seedPendingFilterStateFromHistory();
+                // Transfer the live recursive history into the candidate bank.
+                // The dual-bank 20 ms crossfade smooths the coefficient change.
+                pendingLeftState = activeLeft;
+                pendingRightState = activeRight;
                 pendingFrequency = currentFrequency;
                 pendingBandwidth = currentBandwidth;
                 transitionSamplesTotal = std::max(
@@ -773,25 +771,6 @@ namespace radio {
             sectionCount = activeCount;
             leftState = activeLeft;
             rightState = activeRight;
-        }
-
-        void rememberAudioSample(const dsp::stereo_t& sample) {
-            inputHistoryLeft[historyWriteIndex] = sample.l;
-            inputHistoryRight[historyWriteIndex] = sample.r;
-            historyWriteIndex = (historyWriteIndex + 1) % retuneHistorySamples;
-            historyCount = std::min(historyCount + 1, retuneHistorySamples);
-        }
-
-        void seedPendingFilterStateFromHistory() {
-            const int first = (historyWriteIndex - historyCount +
-                               retuneHistorySamples) % retuneHistorySamples;
-            for (int i = 0; i < historyCount; ++i) {
-                const int index = (first + i) % retuneHistorySamples;
-                (void)filterSample(inputHistoryLeft[index], pendingSections,
-                                   pendingSectionCount, pendingLeftState);
-                (void)filterSample(inputHistoryRight[index], pendingSections,
-                                   pendingSectionCount, pendingRightState);
-            }
         }
 
         void finishFilterTransition() {
@@ -823,10 +802,6 @@ namespace radio {
             rampTargetEnabled = false;
             rampSamplesRemaining = 0;
             oscillatorPhase = 0.0;
-            historyWriteIndex = 0;
-            historyCount = 0;
-            inputHistoryLeft = {};
-            inputHistoryRight = {};
             resetFilterState();
         }
 
@@ -875,10 +850,6 @@ namespace radio {
         float pendingBandwidth = 100.0f;
         std::array<State, maxSections> iqInPhaseState {};
         std::array<State, maxSections> iqQuadratureState {};
-        std::array<float, retuneHistorySamples> inputHistoryLeft {};
-        std::array<float, retuneHistorySamples> inputHistoryRight {};
-        int historyWriteIndex = 0;
-        int historyCount = 0;
         double oscillatorPhase = 0.0;
     };
 
