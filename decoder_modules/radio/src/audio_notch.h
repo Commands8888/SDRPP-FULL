@@ -365,7 +365,8 @@ namespace radio {
             if (!std::isfinite(value)) { value = 1000.0f; }
             const float guard = std::max(10.0f, bandwidth * 0.25f);
             const float upperLimit = std::min(18000.0f, sampleRate * 0.45f);
-            const float minimumCenter = bandwidth * 0.5f + 2.0f * guard;
+            const float minimumCenter = bandwidth * 0.5f +
+                std::max(40.0f, 2.0f * guard);
             const float maximumCenter = std::max(
                 minimumCenter, upperLimit - bandwidth * 0.5f - guard);
             return std::clamp(value, minimumCenter, maximumCenter);

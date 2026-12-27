@@ -564,7 +564,8 @@ private:
         return std::max(10.0f, width * 0.25f);
     }
     static float minimumAudioNotchCenter(float width) {
-        return width * 0.5f + 2.0f * audioNotchGuard(width);
+        return width * 0.5f +
+               std::max(40.0f, 2.0f * audioNotchGuard(width));
     }
     static float audioNotchStopbandLow(const AudioNotchBandProfile& band) {
         return std::max(0.0f, band.frequency - band.bandwidth * 0.5f);

@@ -160,7 +160,7 @@ static void testFullStopbandRejection() {
 }
 
 static void testDemodulatorBoundaryGuard() {
-    const double minimumCenter = 25.0;
+    const double minimumCenter = 45.0;
     const double dcResponse = dcResponseDb(48000.0f, minimumCenter, 10.0f, 3, 1);
     const double centerRejection = responseDb(
         48000.0f, minimumCenter, 10.0f, minimumCenter, 3, 1);
