@@ -334,8 +334,9 @@ static void testRetunePassbandContinuity() {
             }
         }
 
-        std::printf("Retune passband continuity width %.0f Hz: max error %.6f\n",
-                    width, maximumPassbandError);
+        std::fprintf(stderr,
+            "Retune passband continuity width %.0f Hz: max error %.6f\n",
+            width, maximumPassbandError);
         assert(maximumPassbandError < 0.0025);
     }
     std::puts("OK: coefficient retuning preserves a distant continuous passband tone");
