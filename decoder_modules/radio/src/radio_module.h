@@ -1349,7 +1349,7 @@ private:
     bool FMIFNREnabled = false;
     int fmIFPresetId;
 
-remove old unused notch fields    bool nbAllowed;
+    bool nbAllowed;
     bool nbEnabled = false;
     float nbLevel = 10.0f;
 
