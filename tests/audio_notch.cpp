@@ -8,45 +8,12 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
-#include <vector>
 
 static constexpr double pi = 3.1415926535897932384626433832795;
 
-static void processBlocks(radio::AudioNotchCore& notch, float sampleRate,
-                          float toneFrequency, int totalSamples,
-                          std::vector<float>& left, std::vector<float>& right) {
-    constexpr int blockSize = 257;
-    std::array<dsp::stereo_t, blockSize> input {};
-    std::array<dsp::stereo_t, blockSize> output {};
-    int offset = 0;
-    while (offset < totalSamples) {
-        const int count = std::min(blockSize, totalSamples - offset);
-        for (int i = 0; i < count; ++i) {
-            const double phase = 2.0 * pi * toneFrequency * (offset + i) / sampleRate;
-            input[i] = {
-                static_cast<float>(0.1 * std::sin(phase)),
-                static_cast<float>(0.07 * std::sin(phase + 0.31))
-            };
-        }
-        notch.process(count, input.data(), output.data());
-        for (int i = 0; i < count; ++i) {
-            left.push_back(output[i].l);
-            right.push_back(output[i].r);
-        }
-        offset += count;
-    }
-}
-
-static double rms(const std::vector<float>& samples, std::size_t start) {
-    double energy = 0.0;
-    for (std::size_t i = start; i < samples.size(); ++i) {
-        energy += static_cast<double>(samples[i]) * samples[i];
-    }
-    return std::sqrt(energy / static_cast<double>(samples.size() - start));
-}
-
 static double responseDb(float sampleRate, float centerHz, float bandwidthHz,
-                         float testHz) {
+                         float testHz, int durationSeconds = 3,
+                         int measurementStartSeconds = 1) {
     radio::AudioNotchCore notch;
     notch.setSampleRate(sampleRate);
     notch.setFrequency(centerHz);
@@ -54,40 +21,183 @@ static double responseDb(float sampleRate, float centerHz, float bandwidthHz,
     notch.setModeAllowed(true);
     notch.setEnabled(true);
 
-    std::vector<float> left;
-    std::vector<float> right;
-    const int total = static_cast<int>(sampleRate * 1.25f);
-    processBlocks(notch, sampleRate, testHz, total, left, right);
-    const std::size_t begin = static_cast<std::size_t>(sampleRate * 0.75f);
-    const double inputRms = 0.1 / std::sqrt(2.0);
-    return 20.0 * std::log10(rms(left, begin) / inputRms);
-}
+    constexpr int blockSize = 257;
+    std::array<dsp::stereo_t, blockSize> input {};
+    std::array<dsp::stereo_t, blockSize> output {};
+    const int totalSamples = static_cast<int>(sampleRate * durationSeconds);
+    const int measurementStart = static_cast<int>(sampleRate * measurementStartSeconds);
+    double outputEnergy = 0.0;
+    std::size_t measuredSamples = 0;
 
-static void testDeepCenterRejection() {
-    for (const auto [rate, center, width] : {
-            std::array<float, 3>{48000.0f, 1000.0f, 100.0f},
-            std::array<float, 3>{44100.0f, 1375.0f, 75.0f},
-            std::array<float, 3>{96000.0f, 2400.0f, 120.0f},
-            std::array<float, 3>{48000.0f, 50.0f, 10.0f},
-            std::array<float, 3>{48000.0f, 100.0f, 20.0f},
-            std::array<float, 3>{48000.0f, 400.0f, 10.0f},
-            std::array<float, 3>{48000.0f, 1000.0f, 10.0f},
-            std::array<float, 3>{48000.0f, 7000.0f, 10.0f},
-            std::array<float, 3>{48000.0f, 10000.0f, 10.0f}}) {
-        const double rejection = responseDb(rate, center, width, center);
-        std::printf("center %.1f Hz at %.0f Hz sample rate: %.2f dB\n", center, rate, rejection);
-        assert(rejection <= -110.0);
+    for (int offset = 0; offset < totalSamples; offset += blockSize) {
+        const int count = std::min(blockSize, totalSamples - offset);
+        for (int i = 0; i < count; ++i) {
+            const double phase = 2.0 * pi * testHz * (offset + i) / sampleRate;
+            const float value = static_cast<float>(0.1 * std::sin(phase));
+            input[i] = { value, value * 0.7f };
+        }
+
+        notch.process(count, input.data(), output.data());
+        for (int i = 0; i < count; ++i) {
+            if (offset + i >= measurementStart) {
+                outputEnergy += static_cast<double>(output[i].l) * output[i].l;
+                ++measuredSamples;
+            }
+        }
     }
-    std::puts("OK: the center-frequency attenuation reaches at least 110 dB in the tested rates");
+
+    const double outputRms = std::sqrt(outputEnergy / measuredSamples);
+    const double inputRms = 0.1 / std::sqrt(2.0);
+    return 20.0 * std::log10(outputRms / inputRms);
 }
 
-static void testAdjacentAudioIsPreserved() {
-    const double lower = responseDb(48000.0f, 1500.0f, 100.0f, 1000.0f);
-    const double upper = responseDb(48000.0f, 1500.0f, 100.0f, 2000.0f);
-    std::printf("adjacent 1000 Hz: %.3f dB, adjacent 2000 Hz: %.3f dB\n", lower, upper);
-    assert(lower > -0.5 && lower < 0.5);
-    assert(upper > -0.5 && upper < 0.5);
-    std::puts("OK: audio outside the selected notch remains essentially unchanged");
+static double dcResponseDb(float sampleRate, float centerHz, float bandwidthHz,
+                           int durationSeconds = 3,
+                           int measurementStartSeconds = 1) {
+    radio::AudioNotchCore notch;
+    notch.setSampleRate(sampleRate);
+    notch.setFrequency(centerHz);
+    notch.setBandwidth(bandwidthHz);
+    notch.setModeAllowed(true);
+    notch.setEnabled(true);
+
+    constexpr int blockSize = 257;
+    std::array<dsp::stereo_t, blockSize> input {};
+    std::array<dsp::stereo_t, blockSize> output {};
+    const int totalSamples = static_cast<int>(sampleRate * durationSeconds);
+    const int measurementStart = static_cast<int>(sampleRate * measurementStartSeconds);
+    double outputEnergy = 0.0;
+    std::size_t measuredSamples = 0;
+
+    input.fill(dsp::stereo_t{ 0.1f, -0.05f });
+    for (int offset = 0; offset < totalSamples; offset += blockSize) {
+        const int count = std::min(blockSize, totalSamples - offset);
+        notch.process(count, input.data(), output.data());
+        for (int i = 0; i < count; ++i) {
+            if (offset + i >= measurementStart) {
+                outputEnergy += static_cast<double>(output[i].l) * output[i].l;
+                ++measuredSamples;
+            }
+        }
+    }
+
+    const double outputRms = std::sqrt(outputEnergy / measuredSamples);
+    return 20.0 * std::log10(outputRms / 0.1);
+}
+
+static double twoFilterResponseDb(float sampleRate, float testHz) {
+    radio::AudioNotchCore first;
+    radio::AudioNotchCore second;
+    for (auto* filter : { &first, &second }) {
+        filter->setSampleRate(sampleRate);
+        filter->setBandwidth(100.0f);
+        filter->setModeAllowed(true);
+        filter->setEnabled(true);
+    }
+    first.setFrequency(1000.0f);
+    second.setFrequency(3000.0f);
+
+    constexpr int blockSize = 257;
+    std::array<dsp::stereo_t, blockSize> input {};
+    std::array<dsp::stereo_t, blockSize> middle {};
+    std::array<dsp::stereo_t, blockSize> output {};
+    const int totalSamples = static_cast<int>(sampleRate * 3.0f);
+    const int measurementStart = static_cast<int>(sampleRate * 1.0f);
+    double outputEnergy = 0.0;
+    std::size_t measuredSamples = 0;
+
+    for (int offset = 0; offset < totalSamples; offset += blockSize) {
+        const int count = std::min(blockSize, totalSamples - offset);
+        for (int i = 0; i < count; ++i) {
+            const double phase = 2.0 * pi * testHz * (offset + i) / sampleRate;
+            const float value = static_cast<float>(0.1 * std::sin(phase));
+            input[i] = { value, value };
+        }
+        first.process(count, input.data(), middle.data());
+        second.process(count, middle.data(), output.data());
+        for (int i = 0; i < count; ++i) {
+            if (offset + i >= measurementStart) {
+                outputEnergy += static_cast<double>(output[i].l) * output[i].l;
+                ++measuredSamples;
+            }
+        }
+    }
+
+    const double outputRms = std::sqrt(outputEnergy / measuredSamples);
+    return 20.0 * std::log10(outputRms / (0.1 / std::sqrt(2.0)));
+}
+
+static void testFullStopbandRejection() {
+    struct TestBand {
+        float sampleRate;
+        float center;
+        float width;
+        int duration;
+    };
+
+    for (const auto& band : {
+            TestBand{ 48000.0f, 1000.0f, 100.0f, 3 },
+            TestBand{ 44100.0f, 1375.0f, 75.0f, 3 },
+            TestBand{ 96000.0f, 2400.0f, 120.0f, 3 },
+            TestBand{ 48000.0f, 1000.0f, 10.0f, 3 },
+            TestBand{ 48000.0f, 50.0f, 10.0f, 5 },
+            TestBand{ 48000.0f, 100.0f, 20.0f, 4 },
+            TestBand{ 48000.0f, 7000.0f, 10.0f, 3 }}) {
+        const float low = band.center - band.width * 0.5f;
+        const float high = band.center + band.width * 0.5f;
+        const float points[] = {
+            low, low + band.width * 0.1f, band.center,
+            high - band.width * 0.1f, high
+        };
+
+        for (const float frequency : points) {
+            const double rejection = responseDb(
+                band.sampleRate, band.center, band.width,
+                frequency, band.duration, band.duration / 2);
+            std::printf(
+                "band %.1f +/- %.1f Hz, test %.2f Hz: %.2f dB\n",
+                band.center, band.width * 0.5f, frequency, rejection);
+            assert(rejection <= -110.0);
+        }
+    }
+    std::puts("OK: the complete displayed stopband reaches at least 110 dB rejection");
+}
+
+static void testDcAndIqCenterRejection() {
+    const double dcRejection = dcResponseDb(48000.0f, 0.0f, 10.0f, 3, 1);
+    const double edgeRejection = responseDb(48000.0f, 0.0f, 10.0f, 5.0f, 3, 1);
+    std::printf("DC rejection: %.2f dB, 5 Hz edge rejection: %.2f dB\n",
+                dcRejection, edgeRejection);
+    assert(dcRejection <= -110.0);
+    assert(edgeRejection <= -110.0);
+    std::puts("OK: the DC-connected filter rejects the IQ-centre carrier and its full bar");
+}
+
+static void testPassbandAndTransitionGuard() {
+    // The notch is configured at 1500 +/- 50 Hz. Its one-width transition
+    // guard is outside the displayed bar and reaches the 0.1 dB passband limit.
+    const double lowerGuard = responseDb(48000.0f, 1500.0f, 100.0f, 1350.0f);
+    const double upperGuard = responseDb(48000.0f, 1500.0f, 100.0f, 1650.0f);
+    const double lowerFar = responseDb(48000.0f, 1500.0f, 100.0f, 1000.0f);
+    const double upperFar = responseDb(48000.0f, 1500.0f, 100.0f, 2000.0f);
+    std::printf(
+        "transition guard: %.3f/%.3f dB, far passband: %.3f/%.3f dB\n",
+        lowerGuard, upperGuard, lowerFar, upperFar);
+    assert(lowerGuard > -0.25 && lowerGuard < 0.1);
+    assert(upperGuard > -0.25 && upperGuard < 0.1);
+    assert(lowerFar > -0.25 && lowerFar < 0.1);
+    assert(upperFar > -0.25 && upperFar < 0.1);
+    std::puts("OK: the transition is outside the selected band and distant audio is preserved");
+}
+
+static void testTwoIndependentFilters() {
+    const double firstBand = twoFilterResponseDb(48000.0f, 1000.0f);
+    const double secondBand = twoFilterResponseDb(48000.0f, 3000.0f);
+    std::printf("two-notch cascade: 1 kHz %.2f dB, 3 kHz %.2f dB\n",
+                firstBand, secondBand);
+    assert(firstBand <= -110.0);
+    assert(secondBand <= -110.0);
+    std::puts("OK: two independent filters reject their own selected bands");
 }
 
 static void testExactDryBypassAndModeGate() {
@@ -95,8 +205,10 @@ static void testExactDryBypassAndModeGate() {
     std::array<dsp::stereo_t, 257> input {};
     std::array<dsp::stereo_t, 257> output {};
     for (std::size_t i = 0; i < input.size(); ++i) {
-        input[i] = { static_cast<float>(i) * 0.0031f - 0.2f,
-                     0.15f - static_cast<float>(i) * 0.0017f };
+        input[i] = {
+            static_cast<float>(i) * 0.0031f - 0.2f,
+            0.15f - static_cast<float>(i) * 0.0017f
+        };
     }
 
     notch.process(static_cast<int>(input.size()), input.data(), output.data());
@@ -106,15 +218,16 @@ static void testExactDryBypassAndModeGate() {
     notch.setEnabled(true);
     notch.setFrequency(1000.0f);
     notch.setBandwidth(100.0f);
-    std::vector<float> left, right;
-    processBlocks(notch, 48000.0f, 1000.0f, 24000, left, right);
+    for (int i = 0; i < 300; ++i) {
+        notch.process(static_cast<int>(input.size()), input.data(), output.data());
+    }
 
     // An unsupported mode is a hard dry path on the very first block.
     notch.setModeAllowed(false);
     notch.process(static_cast<int>(input.size()), input.data(), output.data());
     assert(std::memcmp(input.data(), output.data(), sizeof(input)) == 0);
 
-    // Returning to an allowed mode does not retain stale filter history.
+    // Returning to an allowed mode with the control disabled is bit-exact dry.
     notch.setModeAllowed(true);
     notch.setEnabled(false);
     notch.process(static_cast<int>(input.size()), input.data(), output.data());
@@ -135,13 +248,14 @@ static void testSmoothToggleAndRestoredExactAudio() {
     float largestStep = 0.0f;
     int absoluteSample = 0;
 
-    for (int block = 0; block < 80; ++block) {
+    for (int block = 0; block < 120; ++block) {
         for (int i = 0; i < blockSize; ++i, ++absoluteSample) {
-            const float sample = static_cast<float>(0.1 * std::sin(2.0 * pi * 1000.0 * absoluteSample / 48000.0));
+            const float sample = static_cast<float>(
+                0.1 * std::sin(2.0 * pi * 1000.0 * absoluteSample / 48000.0));
             input[i] = { sample, sample * 0.5f };
         }
         if (block == 10) { notch.setEnabled(true); }
-        if (block == 40) { notch.setEnabled(false); }
+        if (block == 80) { notch.setEnabled(false); }
         notch.process(blockSize, input.data(), output.data());
         for (const auto& sample : output) {
             largestStep = std::max(largestStep, std::fabs(sample.l - previous));
@@ -150,10 +264,11 @@ static void testSmoothToggleAndRestoredExactAudio() {
     }
     assert(largestStep < 0.03f);
 
-    // After the 8 ms disable ramp, the output must be a direct bit-for-bit copy.
     for (int i = 0; i < blockSize; ++i) {
-        input[i] = { static_cast<float>(i) * 0.0031f - 0.2f,
-                     0.15f - static_cast<float>(i) * 0.0017f };
+        input[i] = {
+            static_cast<float>(i) * 0.0031f - 0.2f,
+            0.15f - static_cast<float>(i) * 0.0017f
+        };
     }
     notch.process(blockSize, input.data(), output.data());
     assert(std::memcmp(input.data(), output.data(), sizeof(input)) == 0);
@@ -194,7 +309,7 @@ static void testRateChangesAndParameterConcurrency() {
         while (!start.load(std::memory_order_acquire)) { std::this_thread::yield(); }
         for (int i = 0; i < 8000; ++i) {
             notch.setFrequency(100.0f + static_cast<float>((i * 37) % 12000));
-            notch.setBandwidth(5.0f + static_cast<float>(i % 300));
+            notch.setBandwidth(10.0f + static_cast<float>(i % 300));
             if ((i % 97) == 0) { notch.setEnabled((i & 1) != 0); }
             if ((i % 211) == 0) { notch.setModeAllowed((i & 1) == 0); }
         }
@@ -209,7 +324,8 @@ static void testRateChangesAndParameterConcurrency() {
         if (block == 4000) { notch.setSampleRate(96000.0f); }
         if (block == 6000) { notch.setSampleRate(48000.0f); }
         for (int i = 0; i < blockSize; ++i) {
-            const float sample = static_cast<float>(0.1 * std::sin(2.0 * pi * 700.0 * (block * blockSize + i) / 48000.0));
+            const float sample = static_cast<float>(
+                0.1 * std::sin(2.0 * pi * 700.0 * (block * blockSize + i) / 48000.0));
             input[i] = { sample, -sample * 0.5f };
         }
         notch.process(blockSize, input.data(), output.data());
@@ -223,8 +339,10 @@ static void testRateChangesAndParameterConcurrency() {
 }
 
 int main() {
-    testDeepCenterRejection();
-    testAdjacentAudioIsPreserved();
+    testFullStopbandRejection();
+    testDcAndIqCenterRejection();
+    testPassbandAndTransitionGuard();
+    testTwoIndependentFilters();
     testExactDryBypassAndModeGate();
     testSmoothToggleAndRestoredExactAudio();
     testInPlaceAndStereoIndependence();
