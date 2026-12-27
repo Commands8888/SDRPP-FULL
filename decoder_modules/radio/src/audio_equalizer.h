@@ -243,6 +243,7 @@ namespace radio {
     public:
         void init(dsp::stream<dsp::stereo_t>* input, float sampleRate) {
             core.setSampleRate(sampleRate);
+            notchCore.setSampleRate(sampleRate);
             base_type::init(input);
         }
 

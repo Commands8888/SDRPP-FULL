@@ -194,6 +194,8 @@ public:
         enabled = false;
         ifChain.stop();
         if (selectedDemod) { selectedDemod->stop(); }
+        audioEq.setNotchModeAllowed(false);
+        notchDragging = false;
         afChain.stop();
         if (vfo) { sigpath::vfoManager.deleteVFO(vfo); }
         vfo = NULL;
@@ -630,9 +632,6 @@ private:
                 return;
             }
 
-            const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
-            const double frequencyAtMouse = args.lowFreq +
-                (mouse.x - args.fftRectMin.x) * args.pixelToFreqRatio;
             const double markerRight = mapAudioNotchFrequencyToRF(module, profile.frequency, 1);
             const double markerLeft = mapAudioNotchFrequencyToRF(module, profile.frequency, -1);
             const double rightPx = args.fftRectMin.x + (markerRight - args.lowFreq) * args.freqToPixelRatio;
@@ -641,11 +640,14 @@ private:
             const bool hitLeft = (module->selectedDemodID == RADIO_DEMOD_AM) &&
                                  std::fabs(mouse.x - leftPx) <= 8.0f;
             if (!hitRight && !hitLeft) { return; }
-            module->notchDragSide = hitLeft ? -1 : 1;
             module->notchDragging = true;
             gui::waterfall.inputHandled = true;
-            (void)dial;
-            (void)frequencyAtMouse;
+        }
+
+        if (mouse.x < args.fftRectMin.x || mouse.x > args.fftRectMax.x ||
+            mouse.y < args.fftRectMin.y || mouse.y > args.fftRectMax.y) {
+            gui::waterfall.inputHandled = true;
+            return;
         }
 
         const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
@@ -836,7 +838,7 @@ private:
         }
         selectedDemod = demod;
         updateAudioEqualizerMode();
-        applyAudioNotchProfile();
+        audioEq.setNotchModeAllowed(false);
 
         // Give the demodulator the most recent audio SR
         selectedDemod->AFSampRateChanged(audioSampleRate);
@@ -934,6 +936,7 @@ private:
 
         // Configure bandwidth
         setBandwidth(bandwidth);
+        applyAudioNotchProfile();
 
         // Configure noise blanker
         nb.setRate(500.0 / ifSamplerate);
@@ -981,6 +984,7 @@ private:
         if (!selectedDemod) { return; }
         vfo->setBandwidth(bandwidth);
         selectedDemod->setBandwidth(bandwidth);
+        if (audioNotchProfileIndex() >= 0) { applyAudioNotchProfile(); }
 
         config.acquire();
         config.conf[name][selectedDemod->getName()]["bandwidth"] = bandwidth;
@@ -1309,9 +1313,7 @@ private:
     radio::AudioEqualizerProcessor audioEq;
     radio::AudioEQSettings audioEqSettings;
     std::array<AudioNotchProfile, 3> audioNotchProfiles {};
-    bool audioNotchModeAllowed = false;
     bool notchDragging = false;
-    int notchDragSide = 1;
 
     SinkManager::Stream stream;
 
@@ -1346,11 +1348,7 @@ private:
     bool FMIFNREnabled = false;
     int fmIFPresetId;
 
-    bool notchEnabled = false;
-    float notchPos = 0;
-    float notchWidth = 500;
-
-    bool nbAllowed;
+remove old unused notch fields    bool nbAllowed;
     bool nbEnabled = false;
     float nbLevel = 10.0f;
 
