@@ -160,8 +160,12 @@ private:
                     if (nrTest) rtlIngress.push(raw.data(), raw.size());
                     else if (!iq.swap(8192)) break;
                 }
-                if (nrTest) {
-                    next += std::chrono::nanoseconds(3413333); // 8192 IQ at 2.4 MHz.
+                if (nrTest || continuityTest) {
+                    // Pace source packets at the configured IQ sample rate.
+                    // The regular mode-switch stress test intentionally keeps
+                    // its faster producer cadence.
+                    const uint64_t sourceRate = nrTest ? 2400000ULL : 1000000ULL;
+                    next += std::chrono::nanoseconds(8192ULL * 1000000000ULL / sourceRate);
                     std::this_thread::sleep_until(next);
                 }
                 else std::this_thread::sleep_for(std::chrono::milliseconds(2));
