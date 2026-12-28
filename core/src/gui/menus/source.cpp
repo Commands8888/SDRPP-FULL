@@ -152,6 +152,7 @@ namespace sourcemenu {
         };
         const std::pair<const char*, const char*> legacyNames[] = {
             { "Spyverter", "SpyVerter R2" },
+            { "SpyVerter", "SpyVerter R2" },
             { "Ham-It-Up", "Nooelec Ham-It-Up" }
         };
 
