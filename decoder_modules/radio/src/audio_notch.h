@@ -47,6 +47,14 @@ namespace radio {
             }
         }
 
+        // Maximum upper edge of the selected stopband. The centre is clamped
+        // so the complete bar stays inside this mode-specific frequency limit.
+        void setMaximumEdgeFrequency(float frequencyHz) {
+            if (std::isfinite(frequencyHz) && frequencyHz >= minimumBandwidthHz) {
+                requestedMaximumEdgeFrequency.store(frequencyHz, std::memory_order_relaxed);
+            }
+        }
+
         void setSampleRate(float sampleRate) {
             if (std::isfinite(sampleRate) && sampleRate >= 1000.0f) {
                 requestedSampleRate.store(sampleRate, std::memory_order_relaxed);
@@ -67,13 +75,15 @@ namespace radio {
             }
 
             const float sampleRate = requestedSampleRate.load(std::memory_order_relaxed);
+            const float maximumEdgeFrequency =
+                requestedMaximumEdgeFrequency.load(std::memory_order_relaxed);
             if (sampleRate != appliedSampleRate) {
                 appliedSampleRate = sampleRate;
                 currentBandwidth = clampBandwidth(
                     requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
                 currentFrequency = clampFrequency(
                     requestedFrequency.load(std::memory_order_relaxed),
-                    currentBandwidth, sampleRate);
+                    currentBandwidth, sampleRate, maximumEdgeFrequency);
                 designCurrentFilter(sampleRate);
                 designedFrequency = currentFrequency;
                 designedBandwidth = currentBandwidth;
@@ -93,7 +103,7 @@ namespace radio {
                     requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
                 currentFrequency = clampFrequency(
                     requestedFrequency.load(std::memory_order_relaxed),
-                    currentBandwidth, sampleRate);
+                    currentBandwidth, sampleRate, maximumEdgeFrequency);
                 designCurrentFilter(sampleRate);
                 designedFrequency = currentFrequency;
                 designedBandwidth = currentBandwidth;
@@ -115,7 +125,7 @@ namespace radio {
                 requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
             const float targetFrequency = clampFrequency(
                 requestedFrequency.load(std::memory_order_relaxed),
-                targetBandwidth, sampleRate);
+                targetBandwidth, sampleRate, maximumEdgeFrequency);
 
             if (!enabled && wetMix == 0.0f) {
                 for (int i = 0; i < count; ++i) { rememberAudioSample(input[i]); }
@@ -217,12 +227,14 @@ namespace radio {
             }
 
             const float sampleRate = requestedSampleRate.load(std::memory_order_relaxed);
+            const float maximumEdgeFrequency =
+                requestedMaximumEdgeFrequency.load(std::memory_order_relaxed);
             if (sampleRate != appliedSampleRate) {
                 appliedSampleRate = sampleRate;
                 currentBandwidth = clampBandwidth(
                     requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
                 currentFrequency = clampFrequency(
-                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate);
+                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate, maximumEdgeFrequency);
                 designCurrentIQFilter(sampleRate);
                 resetRuntimeState();
             }
@@ -231,7 +243,7 @@ namespace radio {
                 currentBandwidth = clampBandwidth(
                     requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
                 currentFrequency = clampFrequency(
-                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate);
+                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate, maximumEdgeFrequency);
                 designCurrentIQFilter(sampleRate);
                 resetRuntimeState();
             }
@@ -249,7 +261,7 @@ namespace radio {
             const float targetBandwidth = clampBandwidth(
                 requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
             const float targetFrequency = clampFrequency(
-                requestedFrequency.load(std::memory_order_relaxed), targetBandwidth, sampleRate);
+                requestedFrequency.load(std::memory_order_relaxed), targetBandwidth, sampleRate, maximumEdgeFrequency);
 
             if (!enabled && wetMix == 0.0f) {
                 if (std::fabs(targetFrequency - currentFrequency) > 1.0e-4f ||
@@ -362,14 +374,15 @@ namespace radio {
                 std::min(maximumBandwidthHz, sampleRate * 0.25f));
         }
 
-        static float clampFrequency(float value, float bandwidth, float sampleRate) {
+        static float clampFrequency(float value, float bandwidth, float sampleRate,
+                                    float maximumEdgeFrequency) {
             if (!std::isfinite(value)) { value = 1000.0f; }
-            const float guard = std::max(10.0f, bandwidth * 0.25f);
-            const float upperLimit = std::min(18000.0f, sampleRate * 0.45f);
+            const float transitionGuard = std::max(10.0f, bandwidth * 0.25f);
             const float minimumCenter = bandwidth * 0.5f +
-                std::max(40.0f, 2.0f * guard);
+                std::max(40.0f, 2.0f * transitionGuard);
+            const float edgeLimit = std::min(maximumEdgeFrequency, sampleRate * 0.5f);
             const float maximumCenter = std::max(
-                minimumCenter, upperLimit - bandwidth * 0.5f - guard);
+                minimumCenter, edgeLimit - bandwidth * 0.5f);
             return std::clamp(value, minimumCenter, maximumCenter);
         }
 
@@ -637,6 +650,58 @@ namespace radio {
             return buildSections(digitalZeros, digitalPoles, rootCount, false);
         }
 
+
+        // When the stopband reaches Nyquist, there is no usable passband above
+        // its upper edge. A low-pass response rejects from the bar's lower edge
+        // through Nyquist, keeping the complete displayed bar in the stopband.
+        bool designLowPass(float sampleRate, double stopEdge, double guard) {
+            const double nyquist = sampleRate * 0.5;
+            const double passEdge = std::max(
+                0.01, stopEdge - std::min(guard, stopEdge * 0.5));
+            if (!(passEdge < stopEdge && stopEdge < nyquist)) { return false; }
+
+            const double pass = prewarp(passEdge, sampleRate);
+            const double stop = prewarp(stopEdge, sampleRate);
+            const double natural = stop / pass;
+            if (!std::isfinite(natural) || natural <= 1.0) { return false; }
+
+            const double gStop = std::pow(10.0, 0.1 * stopbandAttenuationDb);
+            const double gPass = std::pow(10.0, 0.1 * passbandLossDb);
+            const double orderRatio = std::acosh(
+                std::sqrt((gStop - 1.0) / (gPass - 1.0)));
+            const int order = static_cast<int>(std::ceil(
+                orderRatio / std::acosh(natural)));
+            if (order < 2 || order > maxPrototypeOrder) { return false; }
+
+            const double cutoff = pass * std::cosh(orderRatio / order);
+            if (!std::isfinite(cutoff) || cutoff <= 0.0) { return false; }
+
+            std::array<Complex, maxPrototypeOrder> prototypeZeros {};
+            std::array<Complex, maxPrototypeOrder> prototypePoles {};
+            int prototypeZeroCount = 0;
+            if (!makeChebyshevType2Prototype(
+                    order, prototypeZeros, prototypeZeroCount, prototypePoles)) {
+                return false;
+            }
+
+            std::array<Complex, maxRoots> digitalZeros {};
+            std::array<Complex, maxRoots> digitalPoles {};
+            int zeroCount = 0;
+            for (int i = 0; i < prototypeZeroCount; ++i) {
+                digitalZeros[zeroCount++] = bilinear(cutoff * prototypeZeros[i]);
+            }
+            // The prototype's zeros at infinity map to z=-1 in a low-pass design.
+            for (int i = 0; i < order - prototypeZeroCount; ++i) {
+                digitalZeros[zeroCount++] = Complex(-1.0, 0.0);
+            }
+            for (int i = 0; i < order; ++i) {
+                digitalPoles[i] = bilinear(cutoff * prototypePoles[i]);
+            }
+
+            if (zeroCount != order) { return false; }
+            return buildSections(digitalZeros, digitalPoles, order, false);
+        }
+
         bool designHighPass(float sampleRate, double stopHigh, double guard) {
             const double nyquist = sampleRate * 0.5;
             const double passEdge = std::min(nyquist - 0.01, stopHigh + guard);
@@ -690,6 +755,10 @@ namespace radio {
             const double guard = std::max(10.0, width * 0.25);
             const double stopLow = center - width * 0.5;
             const double stopHigh = center + width * 0.5;
+            const double nyquist = sampleRate * 0.5;
+            if (stopHigh >= nyquist - 0.01) {
+                return designLowPass(sampleRate, stopLow, guard);
+            }
             return designBandStop(sampleRate, stopLow, stopHigh, guard);
         }
 
@@ -855,6 +924,7 @@ namespace radio {
         std::atomic<float> requestedFrequency { 1000.0f };
         std::atomic<float> requestedBandwidth { 100.0f };
         std::atomic<float> requestedSampleRate { 48000.0f };
+        std::atomic<float> requestedMaximumEdgeFrequency { 18000.0f };
 
         // The state below is exclusively owned by the existing DSP process thread.
         float appliedSampleRate = 0.0f;

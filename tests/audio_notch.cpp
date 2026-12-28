@@ -13,9 +13,11 @@ static constexpr double pi = 3.1415926535897932384626433832795;
 
 static double responseDb(float sampleRate, float centerHz, float bandwidthHz,
                          float testHz, int durationSeconds = 3,
-                         int measurementStartSeconds = 1) {
+                         int measurementStartSeconds = 1,
+                         float maximumEdgeFrequency = 18000.0f) {
     radio::AudioNotchCore notch;
     notch.setSampleRate(sampleRate);
+    notch.setMaximumEdgeFrequency(maximumEdgeFrequency);
     notch.setFrequency(centerHz);
     notch.setBandwidth(bandwidthHz);
     notch.setModeAllowed(true);
@@ -255,6 +257,72 @@ static void testIndependentAMSidebandIQNotches() {
     assert(upperRejected <= -110.0);
     assert(lowerPreserved > -0.5 && lowerPreserved < 0.5);
     std::puts("OK: AM IQ filters independently reject the lower and upper sidebands");
+}
+
+
+static void testSSBMaximumEdgeAt12kHz() {
+    constexpr float sampleRate = 24000.0f;
+    constexpr float bandwidth = 500.0f;
+    constexpr float maximumEdge = 12000.0f;
+    constexpr float maximumCenter = maximumEdge - bandwidth * 0.5f;
+
+    const double lowerStopEdge = responseDb(
+        sampleRate, 18000.0f, bandwidth, maximumCenter - bandwidth * 0.5f,
+        4, 2, maximumEdge);
+    const double upperStopEdge = responseDb(
+        sampleRate, 18000.0f, bandwidth, maximumEdge - 10.0f,
+        4, 2, maximumEdge);
+    const double passbandEdge = responseDb(
+        sampleRate, 18000.0f, bandwidth,
+        maximumCenter - bandwidth * 0.5f - 125.0f, 4, 2, maximumEdge);
+
+    std::printf("SSB 12 kHz edge: lower %.2f dB, upper %.2f dB, transition %.3f dB\n",
+                lowerStopEdge, upperStopEdge, passbandEdge);
+    assert(lowerStopEdge <= -110.0);
+    assert(upperStopEdge <= -110.0);
+    assert(passbandEdge > -0.25 && passbandEdge < 0.1);
+    std::puts("OK: USB/LSB notch reaches the complete 12 kHz edge without exceeding it");
+}
+
+static void testAMMaximumSidebandEdgeAt7k5() {
+    constexpr float sampleRate = 15000.0f;
+    constexpr float maximumEdge = 7500.0f;
+    constexpr float bandwidth = 500.0f;
+    constexpr float requestedCenter = 10000.0f;
+    constexpr float maximumCenter = maximumEdge - bandwidth * 0.5f;
+
+    radio::AudioNotchCore lower;
+    lower.setSampleRate(sampleRate);
+    lower.setMaximumEdgeFrequency(maximumEdge);
+    lower.setFrequency(requestedCenter);
+    lower.setBandwidth(bandwidth);
+    lower.setModeAllowed(true);
+    lower.setEnabled(true);
+    const double lowerEdgeRejected =
+        measureIQToneThroughNotch(lower, sampleRate, -7400.0f, -1);
+    const double lowerInnerPassband =
+        measureIQToneThroughNotch(lower, sampleRate, -6500.0f, -1);
+
+    radio::AudioNotchCore upper;
+    upper.setSampleRate(sampleRate);
+    upper.setMaximumEdgeFrequency(maximumEdge);
+    upper.setFrequency(requestedCenter);
+    upper.setBandwidth(bandwidth);
+    upper.setModeAllowed(true);
+    upper.setEnabled(true);
+    const double upperEdgeRejected =
+        measureIQToneThroughNotch(upper, sampleRate, +7400.0f, +1);
+    const double upperInnerPassband =
+        measureIQToneThroughNotch(upper, sampleRate, +6500.0f, +1);
+
+    std::printf("AM 7.5 kHz edge (CF %.0f Hz): lower %.2f / %.2f dB, upper %.2f / %.2f dB\n",
+                maximumCenter, lowerEdgeRejected, lowerInnerPassband,
+                upperEdgeRejected, upperInnerPassband);
+    assert(lowerEdgeRejected <= -110.0);
+    assert(upperEdgeRejected <= -110.0);
+    assert(lowerInnerPassband > -0.5 && lowerInnerPassband < 0.5);
+    assert(upperInnerPassband > -0.5 && upperInnerPassband < 0.5);
+    std::puts("OK: AM lower and upper notches independently reach their 7.5 kHz sideband edges");
 }
 
 static void testNearBoundaryRetuneRemainsFinite() {
@@ -569,6 +637,8 @@ int main() {
     testFullStopbandRejection();
     testDemodulatorBoundaryGuard();
     testIndependentAMSidebandIQNotches();
+    testSSBMaximumEdgeAt12kHz();
+    testAMMaximumSidebandEdgeAt7k5();
     testNearBoundaryRetuneRemainsFinite();
     testRetunePassbandContinuity();
     testPassbandAndTransitionGuard();

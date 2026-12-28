@@ -40,6 +40,7 @@ namespace demod {
             demod.init(input, (dsp::demod::AM<dsp::stereo_t>::AGCMode)agcMode, bandwidth, agcAttack / getIFSampleRate(), agcDecay / getIFSampleRate(), 100.0 / getIFSampleRate(), getIFSampleRate());
             for (auto& notch : amIQNotches) {
                 notch.setSampleRate(static_cast<float>(getIFSampleRate()));
+                notch.setMaximumEdgeFrequency(static_cast<float>(getIFSampleRate() * 0.5));
             }
             demod.setIQPreprocessor(&AM::processIQNotches, this);
             demod.setAGCGain(powf(10.0f, agcGain / 20.0f));

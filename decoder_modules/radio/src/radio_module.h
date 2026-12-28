@@ -570,11 +570,11 @@ private:
     static float audioNotchStopbandLow(const AudioNotchBandProfile& band) {
         return std::max(0.0f, band.frequency - band.bandwidth * 0.5f);
     }
-    float audioNotchProcessingSampleRate() const {
-        if (selectedDemodID == RADIO_DEMOD_AM && selectedDemod) {
-            return static_cast<float>(selectedDemod->getIFSampleRate());
+    float audioNotchMaximumEdgeFrequency() const {
+        if (selectedDemod) {
+            return static_cast<float>(selectedDemod->getIFSampleRate() * 0.5);
         }
-        return static_cast<float>(audioSampleRate);
+        return 0.0f;
     }
     void setActiveAudioNotchEnabled(int filter, bool enabled) {
         if (selectedDemodID == RADIO_DEMOD_AM && selectedDemod) {
@@ -594,11 +594,9 @@ private:
         }
         else { audioEq.setNotchBandwidth(filter, bandwidthHz); }
     }
-    static float maximumAudioNotchCenter(float sampleRate, float width) {
-        const float guard = audioNotchGuard(width);
-        const float edgeLimit = std::min(18000.0f, sampleRate * 0.45f);
+    static float maximumAudioNotchCenter(float maximumEdgeFrequency, float width) {
         return std::max(minimumAudioNotchCenter(width),
-                        edgeLimit - width * 0.5f - guard);
+                        maximumEdgeFrequency - width * 0.5f);
     }
 
     void applyAudioNotchProfile() {
@@ -628,8 +626,10 @@ private:
 
         if (selectedDemod) { selectedDemod->setAMNotchModeAllowed(false); }
         audioEq.setNotchModeAllowed(true);
+        const float maximumEdgeFrequency = audioNotchMaximumEdgeFrequency();
         for (int filter = 0; filter < 2; ++filter) {
             const auto& band = profile.filters[filter];
+            audioEq.setNotchMaximumEdgeFrequency(filter, maximumEdgeFrequency);
             setActiveAudioNotchFrequency(filter, band.frequency);
             setActiveAudioNotchBandwidth(filter, band.bandwidth);
             setActiveAudioNotchEnabled(filter, band.enabled);
@@ -762,14 +762,12 @@ private:
                 mapRFToAudioNotchFrequency(module, rf, filter));
             const float minimumWidth = 10.0f;
             const float maximumWidth = 500.0f;
-            const float edgeLimit = std::min(
-                18000.0f, module->audioNotchProcessingSampleRate() * 0.45f) -
-                audioNotchGuard(band.bandwidth);
+            const float edgeLimit = module->audioNotchMaximumEdgeFrequency();
 
             if (module->notchDragMode == NOTCH_DRAG_CENTER) {
                 band.frequency = std::clamp(
                     static_cast<float>(audioHz), minimumAudioNotchCenter(band.bandwidth),
-                    maximumAudioNotchCenter(module->audioNotchProcessingSampleRate(),
+                    maximumAudioNotchCenter(module->audioNotchMaximumEdgeFrequency(),
                                              band.bandwidth));
             }
             else if (module->notchDragMode == NOTCH_DRAG_LOW_EDGE) {
@@ -792,7 +790,7 @@ private:
 
             band.frequency = std::clamp(
                 band.frequency, minimumAudioNotchCenter(band.bandwidth),
-                maximumAudioNotchCenter(module->audioNotchProcessingSampleRate(),
+                maximumAudioNotchCenter(module->audioNotchMaximumEdgeFrequency(),
                                          band.bandwidth));
             module->setActiveAudioNotchFrequency(filter, band.frequency);
             module->setActiveAudioNotchBandwidth(filter, band.bandwidth);
@@ -874,7 +872,7 @@ private:
                 ImGui::PushID(filter);
                 ImGui::Separator();
                 if (selectedDemodID == RADIO_DEMOD_AM) {
-                    ImGui::Text("Filter %d — %s sideband", filter + 1,
+                    ImGui::Text("Filter %d: %s Sideband", filter + 1,
                                 (filter == 0) ? "Lower" : "Upper");
                 }
                 else { ImGui::Text("Filter %d", filter + 1); }
@@ -886,7 +884,7 @@ private:
 
                 const float minFrequency = minimumAudioNotchCenter(band.bandwidth);
                 const float maxFrequency = maximumAudioNotchCenter(
-                    audioNotchProcessingSampleRate(), band.bandwidth);
+                    audioNotchMaximumEdgeFrequency(), band.bandwidth);
                 const float oldFrequency = band.frequency;
                 band.frequency = std::clamp(band.frequency, minFrequency, maxFrequency);
                 if (band.frequency != oldFrequency) {
@@ -907,7 +905,7 @@ private:
                                        ImGuiSliderFlags_Logarithmic)) {
                     band.frequency = std::clamp(
                         band.frequency, minimumAudioNotchCenter(band.bandwidth),
-                        maximumAudioNotchCenter(audioNotchProcessingSampleRate(),
+                        maximumAudioNotchCenter(audioNotchMaximumEdgeFrequency(),
                                                  band.bandwidth));
                     setActiveAudioNotchFrequency(filter, band.frequency);
                     setActiveAudioNotchBandwidth(filter, band.bandwidth);

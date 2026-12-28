@@ -282,6 +282,12 @@ namespace radio {
             }
         }
 
+        void setNotchMaximumEdgeFrequency(int filterIndex, float frequencyHz) {
+            if (filterIndex >= 0 && filterIndex < static_cast<int>(notchCores.size())) {
+                notchCores[filterIndex].setMaximumEdgeFrequency(frequencyHz);
+            }
+        }
+
         int process(int count, const dsp::stereo_t* input, dsp::stereo_t* output) {
             core.process(count, input, output);
             // Run the manual notch in-place after EQ on this same DSP thread.
