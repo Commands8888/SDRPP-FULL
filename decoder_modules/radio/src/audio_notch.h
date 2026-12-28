@@ -75,6 +75,9 @@ namespace radio {
                     requestedFrequency.load(std::memory_order_relaxed),
                     currentBandwidth, sampleRate);
                 designCurrentFilter(sampleRate);
+                designedFrequency = currentFrequency;
+                designedBandwidth = currentBandwidth;
+                clearInputHistory();
                 resetFilterState();
                 wetMix = 0.0f;
                 rampTargetEnabled = false;
@@ -92,6 +95,8 @@ namespace radio {
                     requestedFrequency.load(std::memory_order_relaxed),
                     currentBandwidth, sampleRate);
                 designCurrentFilter(sampleRate);
+                designedFrequency = currentFrequency;
+                designedBandwidth = currentBandwidth;
                 resetRuntimeState();
             }
 
@@ -113,11 +118,14 @@ namespace radio {
                 targetBandwidth, sampleRate);
 
             if (!enabled && wetMix == 0.0f) {
+                for (int i = 0; i < count; ++i) { rememberAudioSample(input[i]); }
                 if (std::fabs(targetFrequency - currentFrequency) > 1.0e-4f ||
                     std::fabs(targetBandwidth - currentBandwidth) > 1.0e-4f) {
                     currentFrequency = targetFrequency;
                     currentBandwidth = targetBandwidth;
                     designCurrentFilter(sampleRate);
+                    designedFrequency = currentFrequency;
+                    designedBandwidth = currentBandwidth;
                 }
                 resetFilterState();
                 copyDry(count, input, output);
@@ -131,20 +139,34 @@ namespace radio {
                     -static_cast<float>(chunk) /
                     (sampleRate * parameterSmoothingSeconds));
 
-                const float previousFrequency = currentFrequency;
-                const float previousBandwidth = currentBandwidth;
                 currentFrequency += (targetFrequency - currentFrequency) * parameterAlpha;
                 currentBandwidth += (targetBandwidth - currentBandwidth) * parameterAlpha;
 
-                if (std::fabs(currentFrequency - previousFrequency) > 1.0e-4f ||
-                    std::fabs(currentBandwidth - previousBandwidth) > 1.0e-4f) {
-                    designCurrentFilter(sampleRate);
+                if (transitionSamplesRemaining == 0 &&
+                    (std::fabs(currentFrequency - designedFrequency) > 1.0e-3f ||
+                     std::fabs(currentBandwidth - designedBandwidth) > 1.0e-3f)) {
+                    beginFilterTransition(sampleRate);
                 }
 
                 for (int i = 0; i < chunk; ++i) {
                     const dsp::stereo_t dry = input[offset + i];
-                    const double wetLeft = filterSample(dry.l, leftState);
-                    const double wetRight = filterSample(dry.r, rightState);
+                    rememberAudioSample(dry);
+                    double wetLeft = filterSample(dry.l, leftState);
+                    double wetRight = filterSample(dry.r, rightState);
+
+                    if (transitionSamplesRemaining > 0) {
+                        const double candidateLeft = filterSample(
+                            dry.l, pendingSections, pendingSectionCount, pendingLeftState);
+                        const double candidateRight = filterSample(
+                            dry.r, pendingSections, pendingSectionCount, pendingRightState);
+                        const float transitionMix = 1.0f -
+                            static_cast<float>(transitionSamplesRemaining - 1) /
+                            static_cast<float>(transitionSamplesTotal);
+                        wetLeft += (candidateLeft - wetLeft) * transitionMix;
+                        wetRight += (candidateRight - wetRight) * transitionMix;
+                        --transitionSamplesRemaining;
+                        if (transitionSamplesRemaining == 0) { finishFilterTransition(); }
+                    }
 
                     if (rampSamplesRemaining > 0) {
                         const float targetMix = rampTargetEnabled ? 1.0f : 0.0f;
@@ -178,6 +200,127 @@ namespace radio {
             }
         }
 
+
+        // AM sidebands remain separable only while the signal is complex IQ.
+        // Shift one sideband to DC, reject its width, then restore its RF offset.
+        // CF movement changes only oscillator phase, never IIR coefficients.
+        void processIQ(int count, const dsp::complex_t* input,
+                       dsp::complex_t* output, int sidebandSign) {
+            if (count <= 0 || input == nullptr || output == nullptr) { return; }
+            const bool allowed = modeAllowed.load(std::memory_order_relaxed);
+            const std::uint32_t generation = resetGeneration.load(std::memory_order_relaxed);
+            if (!allowed) {
+                appliedResetGeneration = generation;
+                resetRuntimeState();
+                copyDry(count, input, output);
+                return;
+            }
+
+            const float sampleRate = requestedSampleRate.load(std::memory_order_relaxed);
+            if (sampleRate != appliedSampleRate) {
+                appliedSampleRate = sampleRate;
+                currentBandwidth = clampBandwidth(
+                    requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
+                currentFrequency = clampFrequency(
+                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate);
+                designCurrentIQFilter(sampleRate);
+                resetRuntimeState();
+            }
+            if (generation != appliedResetGeneration) {
+                appliedResetGeneration = generation;
+                currentBandwidth = clampBandwidth(
+                    requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
+                currentFrequency = clampFrequency(
+                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate);
+                designCurrentIQFilter(sampleRate);
+                resetRuntimeState();
+            }
+
+            const bool enabled = requestedEnabled.load(std::memory_order_relaxed);
+            if (enabled != rampTargetEnabled) {
+                rampTargetEnabled = enabled;
+                const float targetMix = enabled ? 1.0f : 0.0f;
+                const float distance = std::fabs(targetMix - wetMix);
+                rampSamplesRemaining = distance > 0.0f
+                    ? std::max(1, static_cast<int>(std::ceil(
+                        distance * sampleRate * transitionSeconds)))
+                    : 0;
+            }
+            const float targetBandwidth = clampBandwidth(
+                requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
+            const float targetFrequency = clampFrequency(
+                requestedFrequency.load(std::memory_order_relaxed), targetBandwidth, sampleRate);
+
+            if (!enabled && wetMix == 0.0f) {
+                if (std::fabs(targetFrequency - currentFrequency) > 1.0e-4f ||
+                    std::fabs(targetBandwidth - currentBandwidth) > 1.0e-4f) {
+                    currentFrequency = targetFrequency;
+                    currentBandwidth = targetBandwidth;
+                    designCurrentIQFilter(sampleRate);
+                    resetFilterState();
+                }
+                oscillatorPhase = 0.0;
+                copyDry(count, input, output);
+                return;
+            }
+
+            const double direction = (sidebandSign < 0) ? -1.0 : 1.0;
+            int offset = 0;
+            while (offset < count) {
+                const int chunk = std::min(parameterUpdateSamples, count - offset);
+                const float alpha = 1.0f - std::exp(
+                    -static_cast<float>(chunk) / (sampleRate * parameterSmoothingSeconds));
+                const float previousBandwidth = currentBandwidth;
+                currentFrequency += (targetFrequency - currentFrequency) * alpha;
+                currentBandwidth += (targetBandwidth - currentBandwidth) * alpha;
+                if (std::fabs(currentBandwidth - previousBandwidth) > 1.0e-4f) {
+                    designCurrentIQFilter(sampleRate);
+                    resetFilterState();
+                }
+
+                const double phaseStep = direction * 2.0 * pi *
+                    static_cast<double>(currentFrequency) / sampleRate;
+                for (int i = 0; i < chunk; ++i) {
+                    const dsp::complex_t dry = input[offset + i];
+                    const double c = std::cos(oscillatorPhase);
+                    const double s = std::sin(oscillatorPhase);
+                    const double mixedI = static_cast<double>(dry.re) * c +
+                                          static_cast<double>(dry.im) * s;
+                    const double mixedQ = static_cast<double>(dry.im) * c -
+                                          static_cast<double>(dry.re) * s;
+                    const double filteredI = filterSample(mixedI, iqInPhaseState);
+                    const double filteredQ = filterSample(mixedQ, iqQuadratureState);
+                    const dsp::complex_t wet {
+                        static_cast<float>(filteredI * c - filteredQ * s),
+                        static_cast<float>(filteredI * s + filteredQ * c)
+                    };
+
+                    if (rampSamplesRemaining > 0) {
+                        const float targetMix = rampTargetEnabled ? 1.0f : 0.0f;
+                        wetMix += (targetMix - wetMix) /
+                                  static_cast<float>(rampSamplesRemaining);
+                        --rampSamplesRemaining;
+                        if (rampSamplesRemaining == 0) { wetMix = targetMix; }
+                    }
+                    if (wetMix == 0.0f) { output[offset + i] = dry; }
+                    else if (wetMix == 1.0f) { output[offset + i] = wet; }
+                    else {
+                        output[offset + i] = {
+                            dry.re + (wet.re - dry.re) * wetMix,
+                            dry.im + (wet.im - dry.im) * wetMix
+                        };
+                    }
+
+                    oscillatorPhase += phaseStep;
+                    if (oscillatorPhase >= pi || oscillatorPhase <= -pi) {
+                        oscillatorPhase = std::remainder(oscillatorPhase, 2.0 * pi);
+                    }
+                }
+                offset += chunk;
+            }
+            if (wetMix == 0.0f) { resetFilterState(); }
+        }
+
     private:
         using Complex = std::complex<double>;
 
@@ -203,7 +346,9 @@ namespace radio {
         static constexpr int maxRoots = maxPrototypeOrder * 2;
         static constexpr int maxSections = maxPrototypeOrder;
         static constexpr int parameterUpdateSamples = 128;
+        static constexpr int retuneHistorySamples = 16384;
         static constexpr float transitionSeconds = 0.008f;
+        static constexpr float filterRetuneSeconds = 0.020f;
         static constexpr float parameterSmoothingSeconds = 0.012f;
         static constexpr float minimumBandwidthHz = 10.0f;
         static constexpr float maximumBandwidthHz = 500.0f;
@@ -219,11 +364,13 @@ namespace radio {
 
         static float clampFrequency(float value, float bandwidth, float sampleRate) {
             if (!std::isfinite(value)) { value = 1000.0f; }
-            const float guard = std::max(10.0f, bandwidth);
+            const float guard = std::max(10.0f, bandwidth * 0.25f);
             const float upperLimit = std::min(18000.0f, sampleRate * 0.45f);
+            const float minimumCenter = bandwidth * 0.5f +
+                std::max(40.0f, 2.0f * guard);
             const float maximumCenter = std::max(
-                0.0f, upperLimit - bandwidth * 0.5f - guard);
-            return std::clamp(value, 0.0f, maximumCenter);
+                minimumCenter, upperLimit - bandwidth * 0.5f - guard);
+            return std::clamp(value, minimumCenter, maximumCenter);
         }
 
         static double prewarp(double frequencyHz, double sampleRate) {
@@ -540,27 +687,35 @@ namespace radio {
             sectionCount = 0;
             const double width = currentBandwidth;
             const double center = currentFrequency;
-            const double guard = std::max(10.0, width);
+            const double guard = std::max(10.0, width * 0.25);
             const double stopLow = center - width * 0.5;
             const double stopHigh = center + width * 0.5;
-
-            // When the requested band is too close to DC for an independent
-            // low-frequency passband, treat it as a DC-connected stopband.
-            if (stopLow <= 0.01) {
-                return designHighPass(sampleRate, std::max(0.01, stopHigh), guard);
-            }
             return designBandStop(sampleRate, stopLow, stopHigh, guard);
         }
 
-        double filterSample(double input, std::array<State, maxSections>& state) const {
+        bool buildCurrentIQFilter(float sampleRate) {
+            sectionCount = 0;
+            const double guard = std::max(10.0, static_cast<double>(currentBandwidth) * 0.25);
+            const double stopHigh = std::max(0.01, static_cast<double>(currentBandwidth) * 0.5);
+            return designHighPass(sampleRate, stopHigh, guard);
+        }
+
+        void designCurrentIQFilter(float sampleRate) {
+            if (!buildCurrentIQFilter(sampleRate)) {
+                sectionCount = 0;
+                resetFilterState();
+            }
+        }
+
+        double filterSample(double input, const std::array<Section, maxSections>& bank,
+                            int bankCount, std::array<State, maxSections>& state) const {
             if (!std::isfinite(input)) {
                 state = {};
                 return input;
             }
-
             double sample = input;
-            for (int i = 0; i < sectionCount; ++i) {
-                const Section& section = sections[i];
+            for (int i = 0; i < bankCount; ++i) {
+                const Section& section = bank[i];
                 State& delay = state[i];
                 const double output = section.b0 * sample + delay.z1;
                 const double nextZ1 = section.b1 * sample -
@@ -579,6 +734,10 @@ namespace radio {
             return sample;
         }
 
+        double filterSample(double input, std::array<State, maxSections>& state) const {
+            return filterSample(input, sections, sectionCount, state);
+        }
+
         void designCurrentFilter(float sampleRate) {
             if (!buildCurrentFilter(sampleRate)) {
                 sectionCount = 0;
@@ -586,22 +745,107 @@ namespace radio {
             }
         }
 
+        void beginFilterTransition(float sampleRate) {
+            if (transitionSamplesRemaining > 0) { return; }
+
+            const auto activeSections = sections;
+            const int activeCount = sectionCount;
+            const auto activeLeft = leftState;
+            const auto activeRight = rightState;
+
+            // Build into the inactive fixed-size bank while the active bank
+            // remains intact. Its cloned delay state is blended in over 20 ms.
+            designCurrentFilter(sampleRate);
+            const int candidateCount = sectionCount;
+            if (candidateCount > 0) {
+                pendingSections = sections;
+                pendingSectionCount = candidateCount;
+                pendingLeftState = {};
+                pendingRightState = {};
+                seedPendingFilterStateFromHistory();
+                pendingFrequency = currentFrequency;
+                pendingBandwidth = currentBandwidth;
+                transitionSamplesTotal = std::max(
+                    1, static_cast<int>(std::ceil(sampleRate * filterRetuneSeconds)));
+                transitionSamplesRemaining = transitionSamplesTotal;
+            }
+
+            sections = activeSections;
+            sectionCount = activeCount;
+            leftState = activeLeft;
+            rightState = activeRight;
+        }
+
+        void rememberAudioSample(const dsp::stereo_t& sample) {
+            inputHistoryLeft[historyWriteIndex] = sample.l;
+            inputHistoryRight[historyWriteIndex] = sample.r;
+            historyWriteIndex = (historyWriteIndex + 1) % retuneHistorySamples;
+            historyCount = std::min(historyCount + 1, retuneHistorySamples);
+        }
+
+        void seedPendingFilterStateFromHistory() {
+            const int first = (historyWriteIndex - historyCount +
+                               retuneHistorySamples) % retuneHistorySamples;
+            for (int i = 0; i < historyCount; ++i) {
+                const int index = (first + i) % retuneHistorySamples;
+                (void)filterSample(inputHistoryLeft[index], pendingSections,
+                                   pendingSectionCount, pendingLeftState);
+                (void)filterSample(inputHistoryRight[index], pendingSections,
+                                   pendingSectionCount, pendingRightState);
+            }
+        }
+
+        void finishFilterTransition() {
+            sections = pendingSections;
+            sectionCount = pendingSectionCount;
+            leftState = pendingLeftState;
+            rightState = pendingRightState;
+            designedFrequency = pendingFrequency;
+            designedBandwidth = pendingBandwidth;
+            transitionSamplesRemaining = 0;
+            transitionSamplesTotal = 0;
+            pendingSectionCount = 0;
+        }
+
         void resetFilterState() {
             leftState = {};
             rightState = {};
+            iqInPhaseState = {};
+            iqQuadratureState = {};
+            pendingLeftState = {};
+            pendingRightState = {};
+            transitionSamplesRemaining = 0;
+            transitionSamplesTotal = 0;
+            pendingSectionCount = 0;
         }
 
         void resetRuntimeState() {
             wetMix = 0.0f;
             rampTargetEnabled = false;
             rampSamplesRemaining = 0;
+            oscillatorPhase = 0.0;
+            clearInputHistory();
             resetFilterState();
+        }
+
+        void clearInputHistory() {
+            historyWriteIndex = 0;
+            historyCount = 0;
+            inputHistoryLeft = {};
+            inputHistoryRight = {};
         }
 
         static void copyDry(int count, const dsp::stereo_t* input, dsp::stereo_t* output) {
             if (input != output) {
                 std::memmove(output, input,
                     static_cast<std::size_t>(count) * sizeof(dsp::stereo_t));
+            }
+        }
+
+        static void copyDry(int count, const dsp::complex_t* input, dsp::complex_t* output) {
+            if (input != output) {
+                std::memmove(output, input,
+                    static_cast<std::size_t>(count) * sizeof(dsp::complex_t));
             }
         }
 
@@ -624,6 +868,23 @@ namespace radio {
         std::array<Section, maxSections> sections {};
         std::array<State, maxSections> leftState {};
         std::array<State, maxSections> rightState {};
+        std::array<Section, maxSections> pendingSections {};
+        int pendingSectionCount = 0;
+        std::array<State, maxSections> pendingLeftState {};
+        std::array<State, maxSections> pendingRightState {};
+        int transitionSamplesRemaining = 0;
+        int transitionSamplesTotal = 0;
+        float designedFrequency = 1000.0f;
+        float designedBandwidth = 100.0f;
+        float pendingFrequency = 1000.0f;
+        float pendingBandwidth = 100.0f;
+        std::array<State, maxSections> iqInPhaseState {};
+        std::array<State, maxSections> iqQuadratureState {};
+        std::array<float, retuneHistorySamples> inputHistoryLeft {};
+        std::array<float, retuneHistorySamples> inputHistoryRight {};
+        int historyWriteIndex = 0;
+        int historyCount = 0;
+        double oscillatorPhase = 0.0;
     };
 
 }

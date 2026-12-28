@@ -199,6 +199,7 @@ public:
         ifChain.stop();
         if (selectedDemod) { selectedDemod->stop(); }
         audioEq.setNotchModeAllowed(false);
+        if (selectedDemod) { selectedDemod->setAMNotchModeAllowed(false); }
         notchDraggingFilter = -1;
         notchDragMode = NOTCH_DRAG_NONE;
         afChain.stop();
@@ -560,37 +561,78 @@ private:
     }
 
     static float audioNotchGuard(float width) {
-        return std::max(10.0f, width);
+        return std::max(10.0f, width * 0.25f);
     }
-
+    static float minimumAudioNotchCenter(float width) {
+        return width * 0.5f +
+               std::max(40.0f, 2.0f * audioNotchGuard(width));
+    }
     static float audioNotchStopbandLow(const AudioNotchBandProfile& band) {
-        const float requestedLow = std::max(0.0f, band.frequency - band.bandwidth * 0.5f);
-        // A band close to DC uses a DC-connected high-pass response.
-        return requestedLow <= 0.01f ? 0.0f : requestedLow;
+        return std::max(0.0f, band.frequency - band.bandwidth * 0.5f);
     }
-
+    float audioNotchProcessingSampleRate() const {
+        if (selectedDemodID == RADIO_DEMOD_AM && selectedDemod) {
+            return static_cast<float>(selectedDemod->getIFSampleRate());
+        }
+        return static_cast<float>(audioSampleRate);
+    }
+    void setActiveAudioNotchEnabled(int filter, bool enabled) {
+        if (selectedDemodID == RADIO_DEMOD_AM && selectedDemod) {
+            selectedDemod->setAMNotchEnabled(filter, enabled);
+        }
+        else { audioEq.setNotchEnabled(filter, enabled); }
+    }
+    void setActiveAudioNotchFrequency(int filter, float frequencyHz) {
+        if (selectedDemodID == RADIO_DEMOD_AM && selectedDemod) {
+            selectedDemod->setAMNotchFrequency(filter, frequencyHz);
+        }
+        else { audioEq.setNotchFrequency(filter, frequencyHz); }
+    }
+    void setActiveAudioNotchBandwidth(int filter, float bandwidthHz) {
+        if (selectedDemodID == RADIO_DEMOD_AM && selectedDemod) {
+            selectedDemod->setAMNotchBandwidth(filter, bandwidthHz);
+        }
+        else { audioEq.setNotchBandwidth(filter, bandwidthHz); }
+    }
     static float maximumAudioNotchCenter(float sampleRate, float width) {
         const float guard = audioNotchGuard(width);
         const float edgeLimit = std::min(18000.0f, sampleRate * 0.45f);
-        return std::max(0.0f, edgeLimit - width * 0.5f - guard);
+        return std::max(minimumAudioNotchCenter(width),
+                        edgeLimit - width * 0.5f - guard);
     }
 
     void applyAudioNotchProfile() {
         const int index = audioNotchProfileIndex();
         const bool modeAllowed = index >= 0;
-        audioEq.setNotchModeAllowed(modeAllowed);
+        const bool isAM = selectedDemodID == RADIO_DEMOD_AM;
         if (!modeAllowed) {
+            audioEq.setNotchModeAllowed(false);
+            if (selectedDemod) { selectedDemod->setAMNotchModeAllowed(false); }
             notchDraggingFilter = -1;
             notchDragMode = 0;
             return;
         }
 
         const auto& profile = audioNotchProfiles[index];
+        if (isAM) {
+            audioEq.setNotchModeAllowed(false);
+            selectedDemod->setAMNotchModeAllowed(true);
+            for (int filter = 0; filter < 2; ++filter) {
+                const auto& band = profile.filters[filter];
+                selectedDemod->setAMNotchFrequency(filter, band.frequency);
+                selectedDemod->setAMNotchBandwidth(filter, band.bandwidth);
+                selectedDemod->setAMNotchEnabled(filter, band.enabled);
+            }
+            return;
+        }
+
+        if (selectedDemod) { selectedDemod->setAMNotchModeAllowed(false); }
+        audioEq.setNotchModeAllowed(true);
         for (int filter = 0; filter < 2; ++filter) {
             const auto& band = profile.filters[filter];
-            audioEq.setNotchFrequency(filter, band.frequency);
-            audioEq.setNotchBandwidth(filter, band.bandwidth);
-            audioEq.setNotchEnabled(filter, band.enabled);
+            setActiveAudioNotchFrequency(filter, band.frequency);
+            setActiveAudioNotchBandwidth(filter, band.bandwidth);
+            setActiveAudioNotchEnabled(filter, band.enabled);
         }
     }
 
@@ -604,19 +646,22 @@ private:
         audioEq.setModeAllowed(allowed);
     }
 
-    static double mapAudioNotchFrequencyToRF(const RadioModule* module, double audioHz) {
+    static double mapAudioNotchFrequencyToRF(const RadioModule* module,
+                                                   double audioHz, int filter) {
         if (!module->vfo) { return 0.0; }
         const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
+        if (module->selectedDemodID == RADIO_DEMOD_AM) {
+            return (filter == 0) ? dial - audioHz : dial + audioHz;
+        }
         if (module->selectedDemodID == RADIO_DEMOD_LSB) { return dial - audioHz; }
-        // AM uses the upper-side representation for one clean marker; the
-        // post-demod audio filter rejects that audio frequency regardless of
-        // which RF sideband contributed it.
         return dial + audioHz;
     }
-
-    static double mapRFToAudioNotchFrequency(const RadioModule* module, double rf) {
+    static double mapRFToAudioNotchFrequency(const RadioModule* module,
+                                              double rf, int filter) {
         const double dial = gui::waterfall.getCenterFrequency() + module->vfo->getOffset();
-        if (module->selectedDemodID == RADIO_DEMOD_AM) { return std::fabs(rf - dial); }
+        if (module->selectedDemodID == RADIO_DEMOD_AM) {
+            return (filter == 0) ? dial - rf : rf - dial;
+        }
         if (module->selectedDemodID == RADIO_DEMOD_USB) { return rf - dial; }
         return dial - rf;
     }
@@ -642,8 +687,8 @@ private:
 
             const double lowAudio = audioNotchStopbandLow(band);
             const double highAudio = band.frequency + band.bandwidth * 0.5;
-            const double lowRF = mapAudioNotchFrequencyToRF(module, lowAudio);
-            const double highRF = mapAudioNotchFrequencyToRF(module, highAudio);
+            const double lowRF = mapAudioNotchFrequencyToRF(module, lowAudio, filter);
+            const double highRF = mapAudioNotchFrequencyToRF(module, highAudio, filter);
             const double leftRF = std::min(lowRF, highRF);
             const double rightRF = std::max(lowRF, highRF);
             if (rightRF < args.lowFreq || leftRF > args.highFreq) { continue; }
@@ -652,7 +697,7 @@ private:
                 (leftRF - args.lowFreq) * args.freqToPixelRatio);
             const float rightX = static_cast<float>(args.min.x +
                 (rightRF - args.lowFreq) * args.freqToPixelRatio);
-            const double centerRF = mapAudioNotchFrequencyToRF(module, band.frequency);
+            const double centerRF = mapAudioNotchFrequencyToRF(module, band.frequency, filter);
             const float centerX = static_cast<float>(args.min.x +
                 (centerRF - args.lowFreq) * args.freqToPixelRatio);
             const float clippedLeft = std::clamp(leftX, args.min.x, args.max.x);
@@ -714,17 +759,17 @@ private:
             const double rf = args.lowFreq +
                 (mouse.x - args.fftRectMin.x) * args.pixelToFreqRatio;
             const double audioHz = std::max(0.0,
-                mapRFToAudioNotchFrequency(module, rf));
+                mapRFToAudioNotchFrequency(module, rf, filter));
             const float minimumWidth = 10.0f;
             const float maximumWidth = 500.0f;
             const float edgeLimit = std::min(
-                18000.0f, static_cast<float>(module->audioSampleRate) * 0.45f) -
+                18000.0f, module->audioNotchProcessingSampleRate() * 0.45f) -
                 audioNotchGuard(band.bandwidth);
 
             if (module->notchDragMode == NOTCH_DRAG_CENTER) {
                 band.frequency = std::clamp(
-                    static_cast<float>(audioHz), 0.0f,
-                    maximumAudioNotchCenter(static_cast<float>(module->audioSampleRate),
+                    static_cast<float>(audioHz), minimumAudioNotchCenter(band.bandwidth),
+                    maximumAudioNotchCenter(module->audioNotchProcessingSampleRate(),
                                              band.bandwidth));
             }
             else if (module->notchDragMode == NOTCH_DRAG_LOW_EDGE) {
@@ -746,11 +791,11 @@ private:
             }
 
             band.frequency = std::clamp(
-                band.frequency, 0.0f,
-                maximumAudioNotchCenter(static_cast<float>(module->audioSampleRate),
+                band.frequency, minimumAudioNotchCenter(band.bandwidth),
+                maximumAudioNotchCenter(module->audioNotchProcessingSampleRate(),
                                          band.bandwidth));
-            module->audioEq.setNotchFrequency(filter, band.frequency);
-            module->audioEq.setNotchBandwidth(filter, band.bandwidth);
+            module->setActiveAudioNotchFrequency(filter, band.frequency);
+            module->setActiveAudioNotchBandwidth(filter, band.bandwidth);
             return;
         }
 
@@ -762,15 +807,15 @@ private:
 
             const double lowAudio = audioNotchStopbandLow(band);
             const double highAudio = band.frequency + band.bandwidth * 0.5;
-            const double lowRF = mapAudioNotchFrequencyToRF(module, lowAudio);
-            const double highRF = mapAudioNotchFrequencyToRF(module, highAudio);
+            const double lowRF = mapAudioNotchFrequencyToRF(module, lowAudio, filter);
+            const double highRF = mapAudioNotchFrequencyToRF(module, highAudio, filter);
             const double leftRF = std::min(lowRF, highRF);
             const double rightRF = std::max(lowRF, highRF);
             const float leftX = static_cast<float>(args.fftRectMin.x +
                 (leftRF - args.lowFreq) * args.freqToPixelRatio);
             const float rightX = static_cast<float>(args.fftRectMin.x +
                 (rightRF - args.lowFreq) * args.freqToPixelRatio);
-            const double centerRF = mapAudioNotchFrequencyToRF(module, band.frequency);
+            const double centerRF = mapAudioNotchFrequencyToRF(module, band.frequency, filter);
             const float centerX = static_cast<float>(args.fftRectMin.x +
                 (centerRF - args.lowFreq) * args.freqToPixelRatio);
 
@@ -780,7 +825,9 @@ private:
             const float distanceRight = std::fabs(mouse.x - rightX);
             const float barWidthPixels = std::fabs(rightX - leftX);
             const bool lowAudioEdgeOnLeft =
-                module->selectedDemodID != RADIO_DEMOD_LSB;
+                (module->selectedDemodID == RADIO_DEMOD_AM)
+                    ? (filter == 1)
+                    : (module->selectedDemodID != RADIO_DEMOD_LSB);
             int dragMode = NOTCH_DRAG_CENTER;
             if (barWidthPixels > 16.0f && distanceLeft <= 8.0f) {
                 dragMode = lowAudioEdgeOnLeft
@@ -826,26 +873,31 @@ private:
                 auto& band = profile.filters[filter];
                 ImGui::PushID(filter);
                 ImGui::Separator();
-                ImGui::Text("Filter %d", filter + 1);
+                if (selectedDemodID == RADIO_DEMOD_AM) {
+                    ImGui::Text("Filter %d — %s sideband", filter + 1,
+                                (filter == 0) ? "Lower" : "Upper");
+                }
+                else { ImGui::Text("Filter %d", filter + 1); }
 
                 if (ImGui::Checkbox("Enable", &band.enabled)) {
-                    audioEq.setNotchEnabled(filter, band.enabled);
+                    setActiveAudioNotchEnabled(filter, band.enabled);
                     changed = true;
                 }
 
+                const float minFrequency = minimumAudioNotchCenter(band.bandwidth);
                 const float maxFrequency = maximumAudioNotchCenter(
-                    static_cast<float>(audioSampleRate), band.bandwidth);
+                    audioNotchProcessingSampleRate(), band.bandwidth);
                 const float oldFrequency = band.frequency;
-                band.frequency = std::clamp(band.frequency, 0.0f, maxFrequency);
+                band.frequency = std::clamp(band.frequency, minFrequency, maxFrequency);
                 if (band.frequency != oldFrequency) {
-                    audioEq.setNotchFrequency(filter, band.frequency);
+                    setActiveAudioNotchFrequency(filter, band.frequency);
                     changed = true;
                 }
 
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-                if (ImGui::SliderFloat("CF", &band.frequency, 0.0f,
-                                       std::max(1.0f, maxFrequency), "%.0f Hz")) {
-                    audioEq.setNotchFrequency(filter, band.frequency);
+                if (ImGui::SliderFloat("CF", &band.frequency, minFrequency,
+                                       std::max(minFrequency + 1.0f, maxFrequency), "%.0f Hz")) {
+                    setActiveAudioNotchFrequency(filter, band.frequency);
                     changed = true;
                 }
 
@@ -854,11 +906,11 @@ private:
                                        10.0f, 500.0f, "%.0f Hz",
                                        ImGuiSliderFlags_Logarithmic)) {
                     band.frequency = std::clamp(
-                        band.frequency, 0.0f,
-                        maximumAudioNotchCenter(static_cast<float>(audioSampleRate),
+                        band.frequency, minimumAudioNotchCenter(band.bandwidth),
+                        maximumAudioNotchCenter(audioNotchProcessingSampleRate(),
                                                  band.bandwidth));
-                    audioEq.setNotchFrequency(filter, band.frequency);
-                    audioEq.setNotchBandwidth(filter, band.bandwidth);
+                    setActiveAudioNotchFrequency(filter, band.frequency);
+                    setActiveAudioNotchBandwidth(filter, band.bandwidth);
                     changed = true;
                 }
                 ImGui::PopID();
@@ -996,6 +1048,7 @@ private:
         selectedDemod = demod;
         updateAudioEqualizerMode();
         audioEq.setNotchModeAllowed(false);
+        selectedDemod->setAMNotchModeAllowed(false);
         notchDraggingFilter = -1;
         notchDragMode = NOTCH_DRAG_NONE;
 

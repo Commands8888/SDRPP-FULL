@@ -166,6 +166,16 @@ namespace demod {
         virtual bool getHighPassAllowed() = 0;
         virtual bool getSquelchAllowed() = 0;
         virtual dsp::stream<dsp::stereo_t>* getOutput() = 0;
+        virtual void setAMNotchModeAllowed(bool allowed) { (void)allowed; }
+        virtual void setAMNotchEnabled(int filterIndex, bool enabled) {
+            (void)filterIndex; (void)enabled;
+        }
+        virtual void setAMNotchFrequency(int filterIndex, float frequencyHz) {
+            (void)filterIndex; (void)frequencyHz;
+        }
+        virtual void setAMNotchBandwidth(int filterIndex, float bandwidthHz) {
+            (void)filterIndex; (void)bandwidthHz;
+        }
 
     protected:
         friend struct AGCControls;

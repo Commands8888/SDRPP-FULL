@@ -11,6 +11,8 @@ namespace dsp::demod {
     class AM : public Processor<dsp::complex_t, T> {
         using base_type = Processor<dsp::complex_t, T>;
     public:
+        using IQPreprocessor = void(*)(void*, int, const complex_t*, complex_t*);
+
         enum AGCMode {
             OFF,
             CARRIER,
@@ -47,6 +49,11 @@ namespace dsp::demod {
             lpf.out.free();
             
             base_type::init(in);
+        }
+
+        void setIQPreprocessor(IQPreprocessor processor, void* context) {
+            iqPreprocessor = processor;
+            iqPreprocessorContext = context;
         }
 
         void setAGCMode(AGCMode agcMode) {
@@ -129,6 +136,13 @@ namespace dsp::demod {
         }
 
         int process(int count, complex_t* in, T* out) {
+            // Reject AM sidebands before envelope detection, using the existing
+            // complex AGC output buffer as scratch storage.
+            if (iqPreprocessor) {
+                iqPreprocessor(iqPreprocessorContext, count, in, carrierAgc.out.writeBuf);
+                in = carrierAgc.out.writeBuf;
+            }
+
             // Apply carrier AGC if needed
             if (_agcMode == AGCMode::CARRIER) {
                 carrierAgc.process(count, in, carrierAgc.out.writeBuf);
@@ -185,6 +199,8 @@ namespace dsp::demod {
         tap<float> lpfTaps;
         filter::FIR<float, float> lpf;
         std::mutex lpfMtx;
+        IQPreprocessor iqPreprocessor = nullptr;
+        void* iqPreprocessorContext = nullptr;
 
     };
 }
