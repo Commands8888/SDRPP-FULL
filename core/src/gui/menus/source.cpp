@@ -139,9 +139,43 @@ namespace sourcemenu {
 
         // Acquire the config file
         core::configManager.acquire();
+        auto& conf = core::configManager.conf;
+        auto& offsetConfig = conf["offsets"];
+        bool configChanged = false;
+
+        // Keep the converter presets available and migrate their legacy labels.
+        // The negative values compensate for the positive IF shift of each upconverter.
+        const std::pair<const char*, double> converterPresets[] = {
+            { "SpyVerter R2", -120000000.0 },
+            { "Nooelec Ham-It-Up", -125000000.0 }
+        };
+        const std::pair<const char*, const char*> legacyNames[] = {
+            { "Spyverter", "SpyVerter R2" },
+            { "Ham-It-Up", "Nooelec Ham-It-Up" }
+        };
+
+        for (const auto& [legacyName, currentName] : legacyNames) {
+            if (offsetConfig.contains(legacyName)) {
+                offsetConfig.erase(legacyName);
+                configChanged = true;
+            }
+            const std::string selected = conf.value("selectedOffset", std::string());
+            if (selected == legacyName) {
+                conf["selectedOffset"] = currentName;
+                configChanged = true;
+            }
+        }
+
+        for (const auto& [name, offset] : converterPresets) {
+            if (!offsetConfig.contains(name) || !offsetConfig[name].is_number()
+                || offsetConfig[name].get<double>() != offset) {
+                offsetConfig[name] = offset;
+                configChanged = true;
+            }
+        }
 
         // Load custom offsets
-        auto ofs = core::configManager.conf["offsets"].items();
+        auto ofs = offsetConfig.items();
         for (auto& o : ofs) {
             namedOffsets[o.key()] = (double)o.value();
         }
@@ -151,8 +185,8 @@ namespace sourcemenu {
             offsets.define(name, offsets.size());
         }
 
-        // Release the config file
-        core::configManager.release();
+        // Persist preset creation, value corrections, and legacy-name migration.
+        core::configManager.release(configChanged);
     }
 
     void init() {
