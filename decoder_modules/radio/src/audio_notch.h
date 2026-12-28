@@ -234,8 +234,10 @@ namespace radio {
                 currentBandwidth = clampBandwidth(
                     requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
                 currentFrequency = clampFrequency(
-                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate, maximumEdgeFrequency);
+                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth,
+                    sampleRate, maximumEdgeFrequency);
                 designCurrentIQFilter(sampleRate);
+                designedBandwidth = currentBandwidth;
                 resetRuntimeState();
             }
             if (generation != appliedResetGeneration) {
@@ -243,8 +245,10 @@ namespace radio {
                 currentBandwidth = clampBandwidth(
                     requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
                 currentFrequency = clampFrequency(
-                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth, sampleRate, maximumEdgeFrequency);
+                    requestedFrequency.load(std::memory_order_relaxed), currentBandwidth,
+                    sampleRate, maximumEdgeFrequency);
                 designCurrentIQFilter(sampleRate);
+                designedBandwidth = currentBandwidth;
                 resetRuntimeState();
             }
 
@@ -261,7 +265,8 @@ namespace radio {
             const float targetBandwidth = clampBandwidth(
                 requestedBandwidth.load(std::memory_order_relaxed), sampleRate);
             const float targetFrequency = clampFrequency(
-                requestedFrequency.load(std::memory_order_relaxed), targetBandwidth, sampleRate, maximumEdgeFrequency);
+                requestedFrequency.load(std::memory_order_relaxed), targetBandwidth,
+                sampleRate, maximumEdgeFrequency);
 
             if (!enabled && wetMix == 0.0f) {
                 if (std::fabs(targetFrequency - currentFrequency) > 1.0e-4f ||
@@ -269,30 +274,50 @@ namespace radio {
                     currentFrequency = targetFrequency;
                     currentBandwidth = targetBandwidth;
                     designCurrentIQFilter(sampleRate);
+                    designedBandwidth = currentBandwidth;
                     resetFilterState();
                 }
                 oscillatorPhase = 0.0;
+                clearInputHistory();
                 copyDry(count, input, output);
                 return;
             }
 
             const double direction = (sidebandSign < 0) ? -1.0 : 1.0;
+            const float bandwidthAlpha = 1.0f - std::exp(
+                -static_cast<float>(parameterUpdateSamples) /
+                (sampleRate * parameterSmoothingSeconds));
+            const float frequencyAlpha = 1.0f - std::exp(
+                -1.0f / (sampleRate * parameterSmoothingSeconds));
+
             int offset = 0;
             while (offset < count) {
                 const int chunk = std::min(parameterUpdateSamples, count - offset);
-                const float alpha = 1.0f - std::exp(
-                    -static_cast<float>(chunk) / (sampleRate * parameterSmoothingSeconds));
-                const float previousBandwidth = currentBandwidth;
-                currentFrequency += (targetFrequency - currentFrequency) * alpha;
-                currentBandwidth += (targetBandwidth - currentBandwidth) * alpha;
-                if (std::fabs(currentBandwidth - previousBandwidth) > 1.0e-4f) {
-                    designCurrentIQFilter(sampleRate);
-                    resetFilterState();
+                const float chunkBandwidthAlpha = (chunk == parameterUpdateSamples)
+                    ? bandwidthAlpha
+                    : 1.0f - std::exp(
+                        -static_cast<float>(chunk) /
+                        (sampleRate * parameterSmoothingSeconds));
+                currentBandwidth +=
+                    (targetBandwidth - currentBandwidth) * chunkBandwidthAlpha;
+
+                // Rebuild the high-pass bank off the active state, seed it from
+                // recent mixed IQ history, then crossfade both banks. Resetting
+                // the live IIR delays here caused audible bursts while Width moved.
+                if (transitionSamplesRemaining == 0 &&
+                    std::fabs(currentBandwidth - designedBandwidth) > 1.0e-3f) {
+                    beginIQFilterTransition(sampleRate);
                 }
 
-                const double phaseStep = direction * 2.0 * pi *
-                    static_cast<double>(currentFrequency) / sampleRate;
                 for (int i = 0; i < chunk; ++i) {
+                    currentFrequency +=
+                        (targetFrequency - currentFrequency) * frequencyAlpha;
+                    currentFrequency = clampFrequency(
+                        currentFrequency, currentBandwidth, sampleRate,
+                        maximumEdgeFrequency);
+                    const double phaseStep = direction * 2.0 * pi *
+                        static_cast<double>(currentFrequency) / sampleRate;
+
                     const dsp::complex_t dry = input[offset + i];
                     const double c = std::cos(oscillatorPhase);
                     const double s = std::sin(oscillatorPhase);
@@ -300,8 +325,27 @@ namespace radio {
                                           static_cast<double>(dry.im) * s;
                     const double mixedQ = static_cast<double>(dry.im) * c -
                                           static_cast<double>(dry.re) * s;
-                    const double filteredI = filterSample(mixedI, iqInPhaseState);
-                    const double filteredQ = filterSample(mixedQ, iqQuadratureState);
+                    double filteredI = filterSample(mixedI, iqInPhaseState);
+                    double filteredQ = filterSample(mixedQ, iqQuadratureState);
+
+                    if (transitionSamplesRemaining > 0) {
+                        const double candidateI = filterSample(
+                            mixedI, pendingSections, pendingSectionCount,
+                            pendingIQInPhaseState);
+                        const double candidateQ = filterSample(
+                            mixedQ, pendingSections, pendingSectionCount,
+                            pendingIQQuadratureState);
+                        const float transitionMix = 1.0f -
+                            static_cast<float>(transitionSamplesRemaining - 1) /
+                            static_cast<float>(transitionSamplesTotal);
+                        filteredI += (candidateI - filteredI) * transitionMix;
+                        filteredQ += (candidateQ - filteredQ) * transitionMix;
+                        --transitionSamplesRemaining;
+                        if (transitionSamplesRemaining == 0) {
+                            finishIQFilterTransition();
+                        }
+                    }
+
                     const dsp::complex_t wet {
                         static_cast<float>(filteredI * c - filteredQ * s),
                         static_cast<float>(filteredI * s + filteredQ * c)
@@ -327,6 +371,7 @@ namespace radio {
                     if (oscillatorPhase >= pi || oscillatorPhase <= -pi) {
                         oscillatorPhase = std::remainder(oscillatorPhase, 2.0 * pi);
                     }
+                    rememberIQSample(mixedI, mixedQ);
                 }
                 offset += chunk;
             }
@@ -814,6 +859,64 @@ namespace radio {
             }
         }
 
+        void rememberIQSample(double inPhase, double quadrature) {
+            inputHistoryLeft[historyWriteIndex] = static_cast<float>(inPhase);
+            inputHistoryRight[historyWriteIndex] = static_cast<float>(quadrature);
+            historyWriteIndex = (historyWriteIndex + 1) % retuneHistorySamples;
+            historyCount = std::min(historyCount + 1, retuneHistorySamples);
+        }
+
+        void seedPendingIQFilterStateFromHistory() {
+            const int first = (historyWriteIndex - historyCount +
+                               retuneHistorySamples) % retuneHistorySamples;
+            for (int i = 0; i < historyCount; ++i) {
+                const int index = (first + i) % retuneHistorySamples;
+                (void)filterSample(inputHistoryLeft[index], pendingSections,
+                                   pendingSectionCount, pendingIQInPhaseState);
+                (void)filterSample(inputHistoryRight[index], pendingSections,
+                                   pendingSectionCount, pendingIQQuadratureState);
+            }
+        }
+
+        void beginIQFilterTransition(float sampleRate) {
+            if (transitionSamplesRemaining > 0) { return; }
+
+            const auto activeSections = sections;
+            const int activeCount = sectionCount;
+            const auto activeInPhase = iqInPhaseState;
+            const auto activeQuadrature = iqQuadratureState;
+
+            designCurrentIQFilter(sampleRate);
+            const int candidateCount = sectionCount;
+            if (candidateCount > 0) {
+                pendingSections = sections;
+                pendingSectionCount = candidateCount;
+                pendingIQInPhaseState = {};
+                pendingIQQuadratureState = {};
+                seedPendingIQFilterStateFromHistory();
+                pendingBandwidth = currentBandwidth;
+                transitionSamplesTotal = std::max(
+                    1, static_cast<int>(std::ceil(sampleRate * filterRetuneSeconds)));
+                transitionSamplesRemaining = transitionSamplesTotal;
+            }
+
+            sections = activeSections;
+            sectionCount = activeCount;
+            iqInPhaseState = activeInPhase;
+            iqQuadratureState = activeQuadrature;
+        }
+
+        void finishIQFilterTransition() {
+            sections = pendingSections;
+            sectionCount = pendingSectionCount;
+            iqInPhaseState = pendingIQInPhaseState;
+            iqQuadratureState = pendingIQQuadratureState;
+            designedBandwidth = pendingBandwidth;
+            transitionSamplesRemaining = 0;
+            transitionSamplesTotal = 0;
+            pendingSectionCount = 0;
+        }
+
         void beginFilterTransition(float sampleRate) {
             if (transitionSamplesRemaining > 0) { return; }
 
@@ -881,6 +984,8 @@ namespace radio {
             rightState = {};
             iqInPhaseState = {};
             iqQuadratureState = {};
+            pendingIQInPhaseState = {};
+            pendingIQQuadratureState = {};
             pendingLeftState = {};
             pendingRightState = {};
             transitionSamplesRemaining = 0;
@@ -950,6 +1055,8 @@ namespace radio {
         float pendingBandwidth = 100.0f;
         std::array<State, maxSections> iqInPhaseState {};
         std::array<State, maxSections> iqQuadratureState {};
+        std::array<State, maxSections> pendingIQInPhaseState {};
+        std::array<State, maxSections> pendingIQQuadratureState {};
         std::array<float, retuneHistorySamples> inputHistoryLeft {};
         std::array<float, retuneHistorySamples> inputHistoryRight {};
         int historyWriteIndex = 0;

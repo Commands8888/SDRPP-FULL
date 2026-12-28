@@ -325,6 +325,67 @@ static void testAMMaximumSidebandEdgeAt7k5() {
     std::puts("OK: AM lower and upper notches independently reach their 7.5 kHz sideband edges");
 }
 
+static void testAMUpperSidebandLiveRetuneInPlace() {
+    constexpr float sampleRate = 15000.0f;
+    constexpr int blockSize = 128;
+
+    radio::AudioNotchCore lower;
+    radio::AudioNotchCore upper;
+    for (auto* notch : { &lower, &upper }) {
+        notch->setSampleRate(sampleRate);
+        notch->setMaximumEdgeFrequency(sampleRate * 0.5f);
+        notch->setModeAllowed(true);
+        notch->setEnabled(true);
+    }
+    lower.setFrequency(3200.0f);
+    lower.setBandwidth(120.0f);
+    upper.setFrequency(3600.0f);
+    upper.setBandwidth(120.0f);
+
+    std::array<dsp::complex_t, blockSize> input {};
+    std::array<dsp::complex_t, blockSize> intermediate {};
+    input.fill(dsp::complex_t{ 1.0f, 0.0f });
+
+    auto processBlock = [&] {
+        lower.processIQ(blockSize, input.data(), intermediate.data(), -1);
+        // Match the AM production path: the upper-sideband filter is the
+        // second stage and processes the first stage's buffer in place.
+        upper.processIQ(blockSize, intermediate.data(), intermediate.data(), +1);
+    };
+
+    for (int block = 0; block < 160; ++block) { processBlock(); }
+
+    double referenceMagnitude = 0.0;
+    for (const auto& sample : intermediate) {
+        referenceMagnitude += std::hypot(sample.re, sample.im);
+    }
+    referenceMagnitude /= blockSize;
+
+    double minimumMagnitude = std::numeric_limits<double>::max();
+    double maximumMagnitude = 0.0;
+    for (int block = 0; block < 320; ++block) {
+        const float width = 10.0f + static_cast<float>((block * 137) % 490);
+        const float frequency = 900.0f + static_cast<float>((block * 251) % 6200);
+        upper.setBandwidth(width);
+        upper.setFrequency(frequency);
+        processBlock();
+
+        for (const auto& sample : intermediate) {
+            assert(std::isfinite(sample.re) && std::isfinite(sample.im));
+            const double magnitude = std::hypot(sample.re, sample.im);
+            minimumMagnitude = std::min(minimumMagnitude, magnitude);
+            maximumMagnitude = std::max(maximumMagnitude, magnitude);
+        }
+    }
+
+    std::printf(
+        "AM upper in-place retune: carrier reference %.4f, range %.4f..%.4f\n",
+        referenceMagnitude, minimumMagnitude, maximumMagnitude);
+    assert(minimumMagnitude > referenceMagnitude * 0.90);
+    assert(maximumMagnitude < referenceMagnitude * 1.10);
+    std::puts("OK: AM upper-sideband width/frequency retuning stays smooth in the second in-place IQ stage");
+}
+
 static void testNearBoundaryRetuneRemainsFinite() {
     for (const float width : { 10.0f, 500.0f }) {
         radio::AudioNotchCore notch;
@@ -639,6 +700,7 @@ int main() {
     testIndependentAMSidebandIQNotches();
     testSSBMaximumEdgeAt12kHz();
     testAMMaximumSidebandEdgeAt7k5();
+    testAMUpperSidebandLiveRetuneInPlace();
     testNearBoundaryRetuneRemainsFinite();
     testRetunePassbandContinuity();
     testPassbandAndTransitionGuard();
