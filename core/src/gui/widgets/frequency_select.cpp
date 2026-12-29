@@ -32,6 +32,12 @@ bool isInArea(ImVec2 val, ImVec2 min, ImVec2 max) {
     return val.x >= min.x && val.x < max.x && val.y >= min.y && val.y < max.y;
 }
 
+// Keep the physical segment edges aligned to the framebuffer pixel grid.
+// This avoids fractional-edge softness at non-integer UI/DPI scale combinations.
+static float snapFrequencyPixel(float value) {
+    return std::round(value);
+}
+
 static const uint8_t kSevenSegmentMasks[10] = {
     0x3F, 0x06, 0x5B, 0x4F, 0x66,
     0x6D, 0x7D, 0x07, 0x7F, 0x6F
@@ -89,10 +95,11 @@ static const FrequencyDisplayPalette& getFrequencyDisplayPalette(int style) {
 // segments, with Kenwood's heavier geometry and stronger chamfered ends.
 static void drawFrequencySegment(ImDrawList* drawList, const ImVec4& rect,
                                  ImU32 color, int style, float glowPad = 0.0f) {
-    const float left = rect.x - glowPad;
-    const float top = rect.y - glowPad;
-    const float right = rect.z + glowPad;
-    const float bottom = rect.w + glowPad;
+    // Snap the segment body before expanding its intentionally soft glow.
+    const float left = snapFrequencyPixel(rect.x) - glowPad;
+    const float top = snapFrequencyPixel(rect.y) - glowPad;
+    const float right = snapFrequencyPixel(rect.z) + glowPad;
+    const float bottom = snapFrequencyPixel(rect.w) + glowPad;
     const float width = right - left;
     const float height = bottom - top;
 
@@ -134,13 +141,16 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
                              const FrequencyDisplayPalette& palette, bool leadingZero) {
     digit = std::clamp(digit, 0, 9);
 
-    const float width = cellWidth * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.77f : 0.80f);
-    const float height = cellHeight * 0.82f;
-    const float x = cellMin.x + (cellWidth - width) * 0.5f;
-    const float y = cellMin.y + (cellHeight - height) * 0.5f;
+    // Segment bodies use physical-pixel geometry. Round the overall glyph metrics
+    // and segment thickness once, then derive every segment from those stable
+    // dimensions. The ratios and per-style silhouettes remain unchanged.
+    const float width = snapFrequencyPixel(cellWidth * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.77f : 0.80f));
+    const float height = snapFrequencyPixel(cellHeight * 0.82f);
+    const float x = snapFrequencyPixel(cellMin.x + (cellWidth - width) * 0.5f);
+    const float y = snapFrequencyPixel(cellMin.y + (cellHeight - height) * 0.5f);
     const float thicknessFactor = (style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.087f
                                 : (style == FREQUENCY_DISPLAY_KENWOOD) ? 0.128f : 0.105f;
-    const float thickness = std::max(1.5f, std::min(width, height) * thicknessFactor);
+    const float thickness = std::max(1.0f, snapFrequencyPixel(std::min(width, height) * thicknessFactor));
     const float middle = y + height * 0.5f;
     const float right = x + width;
     const float bottom = y + height;
@@ -176,13 +186,18 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
             const bool active = (kSevenSegmentMasks[digit] & (1u << i)) != 0;
             if (active) {
                 drawList->AddRectFilled(
-                    ImVec2(segmentMin[i].x - glow, segmentMin[i].y - glow),
-                    ImVec2(segmentMax[i].x + glow, segmentMax[i].y + glow),
+                    ImVec2(snapFrequencyPixel(segmentMin[i].x) - glow,
+                           snapFrequencyPixel(segmentMin[i].y) - glow),
+                    ImVec2(snapFrequencyPixel(segmentMax[i].x) + glow,
+                           snapFrequencyPixel(segmentMax[i].y) + glow),
                     glowColor, thickness
                 );
             }
-            drawList->AddRectFilled(segmentMin[i], segmentMax[i],
-                                    active ? litColor : palette.unlit, thickness * 0.5f);
+            drawList->AddRectFilled(
+                ImVec2(snapFrequencyPixel(segmentMin[i].x), snapFrequencyPixel(segmentMin[i].y)),
+                ImVec2(snapFrequencyPixel(segmentMax[i].x), snapFrequencyPixel(segmentMax[i].y)),
+                active ? litColor : palette.unlit, thickness * 0.5f
+            );
         }
         return;
     }
@@ -390,8 +405,8 @@ void FrequencySelect::draw() {
                          displayStyle, palette, zeros);
 
         if ((i + 1) % 3 == 0 && i < 11) {
-            const float dotX = widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f);
-            const float dotY = widgetPos.y + (digitHeight * 0.88f);
+            const float dotX = snapFrequencyPixel(widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f));
+            const float dotY = snapFrequencyPixel(widgetPos.y + (digitHeight * 0.88f));
             ImU32 dotColor = zeros ? palette.dimDot : palette.dot;
             window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
             commaOffset += commaWidth;
