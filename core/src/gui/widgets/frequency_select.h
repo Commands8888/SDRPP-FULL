@@ -30,9 +30,9 @@ public:
     bool frequencyChanged = false;
     bool digitHovered = false;
 
-    bool limitFreq;
-    uint64_t minFreq;
-    uint64_t maxFreq;
+    bool limitFreq = false;
+    uint64_t minFreq = 0;
+    uint64_t maxFreq = 0;
 
 private:
     void onPosChange();
