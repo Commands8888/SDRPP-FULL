@@ -144,11 +144,53 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
     const float middle = y + height * 0.5f;
     const float right = x + width;
     const float bottom = y + height;
+    const ImU32 litColor = leadingZero ? palette.dimLit : palette.lit;
+    const ImU32 glowColor = leadingZero ? palette.dimGlow : palette.glow;
+
+    // Amber remains the everyday/default style, so keep its original
+    // AddRectFilled path and segment metrics. This avoids extra polygon
+    // tessellation in the normal display path, especially with software GL.
+    if (style == FREQUENCY_DISPLAY_AMBER) {
+        const float gap = thickness * 0.18f;
+        const ImVec2 segmentMin[7] = {
+            ImVec2(x + thickness, y),
+            ImVec2(right - thickness, y + thickness),
+            ImVec2(right - thickness, middle + gap),
+            ImVec2(x + thickness, bottom - thickness),
+            ImVec2(x, middle + gap),
+            ImVec2(x, y + thickness),
+            ImVec2(x + thickness, middle - thickness * 0.5f)
+        };
+        const ImVec2 segmentMax[7] = {
+            ImVec2(right - thickness, y + thickness),
+            ImVec2(right, middle - gap),
+            ImVec2(right, bottom - thickness),
+            ImVec2(right - thickness, bottom),
+            ImVec2(x + thickness, bottom - thickness),
+            ImVec2(x + thickness, middle - gap),
+            ImVec2(right - thickness, middle + thickness * 0.5f)
+        };
+
+        const float glow = thickness * 0.65f;
+        for (int i = 0; i < 7; i++) {
+            const bool active = (kSevenSegmentMasks[digit] & (1u << i)) != 0;
+            if (active) {
+                drawList->AddRectFilled(
+                    ImVec2(segmentMin[i].x - glow, segmentMin[i].y - glow),
+                    ImVec2(segmentMax[i].x + glow, segmentMax[i].y + glow),
+                    glowColor, thickness
+                );
+            }
+            drawList->AddRectFilled(segmentMin[i], segmentMax[i],
+                                    active ? litColor : palette.unlit, thickness * 0.5f);
+        }
+        return;
+    }
+
     const float verticalGap = thickness * ((style == FREQUENCY_DISPLAY_KENWOOD) ? 0.28f : 0.38f);
     const float horizontalInset = thickness * 0.52f;
 
-    // Shared cell geometry keeps every style on the same optical centerline.
-    // Only segment shape, weight and finish differ.
+    // Icom and Kenwood use their own geometry, but share the same cell center.
     const ImVec4 segments[7] = {
         ImVec4(x + horizontalInset, y, right - horizontalInset, y + thickness),
         ImVec4(right - thickness, y + thickness * 0.52f, right, middle - verticalGap),
@@ -160,10 +202,7 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
                right - horizontalInset, middle + thickness * 0.5f)
     };
 
-    const ImU32 litColor = leadingZero ? palette.dimLit : palette.lit;
-    const ImU32 glowColor = leadingZero ? palette.dimGlow : palette.glow;
     const float glowPad = thickness * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.34f : 0.42f);
-
     for (int i = 0; i < 7; i++) {
         const bool active = (kSevenSegmentMasks[digit] & (1u << i)) != 0;
         if (active) {
