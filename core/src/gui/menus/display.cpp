@@ -13,6 +13,13 @@
 #include <algorithm>
 
 namespace displaymenu {
+    const char* frequencyDisplayStyleNames[] = {
+        "Original Amber",
+        "Icom LCD",
+        "Kenwood Digital"
+    };
+    int frequencyDisplayStyleId = FREQUENCY_DISPLAY_AMBER;
+
     bool showWaterfall;
     bool fullWaterfallUpdate = true;
     int colorMapId = 0;
@@ -121,6 +128,22 @@ namespace displaymenu {
         gui::waterfall.setFFTSmoothing(fftSmoothing);
         updateFFTSpeeds();
 
+        // Restore the frequency display appearance. Invalid or missing values
+        // safely fall back to the project's original Amber identity.
+        std::string savedFrequencyStyle = "Original Amber";
+        auto frequencyStyleIt = core::configManager.conf.find("frequencyDisplayStyle");
+        if (frequencyStyleIt != core::configManager.conf.end() && frequencyStyleIt->is_string()) {
+            savedFrequencyStyle = frequencyStyleIt->get<std::string>();
+        }
+        frequencyDisplayStyleId = FREQUENCY_DISPLAY_AMBER;
+        for (int i = 0; i < IM_ARRAYSIZE(frequencyDisplayStyleNames); i++) {
+            if (savedFrequencyStyle == frequencyDisplayStyleNames[i]) {
+                frequencyDisplayStyleId = i;
+                break;
+            }
+        }
+        gui::freqSelect.setDisplayStyle(frequencyDisplayStyleId);
+
         // Define and load UI scale factor options
         uiScaleFactors.define(0.50f, "50%",  0.50f);
         uiScaleFactors.define(0.75f, "75%",  0.75f);
@@ -205,6 +228,23 @@ namespace displaymenu {
             core::configManager.acquire();
             core::configManager.conf["touchStyle"] = style::touchStyle;
             core::configManager.release(true);
+        }
+
+        ImGui::LeftLabelFill("Frequency Display");
+        if (ImGui::BeginCombo("##sdrpp_frequency_display_style",
+                              frequencyDisplayStyleNames[frequencyDisplayStyleId])) {
+            for (int i = 0; i < IM_ARRAYSIZE(frequencyDisplayStyleNames); i++) {
+                const bool selected = (i == frequencyDisplayStyleId);
+                if (ImGui::Selectable(frequencyDisplayStyleNames[i], selected)) {
+                    frequencyDisplayStyleId = i;
+                    gui::freqSelect.setDisplayStyle(frequencyDisplayStyleId);
+                    core::configManager.acquire();
+                    core::configManager.conf["frequencyDisplayStyle"] = frequencyDisplayStyleNames[frequencyDisplayStyleId];
+                    core::configManager.release(true);
+                }
+                if (selected) { ImGui::SetItemDefaultFocus(); }
+            }
+            ImGui::EndCombo();
         }
 
         ImGui::LeftLabel("UI Scale Adjustment");
