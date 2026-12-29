@@ -432,7 +432,7 @@ void FrequencySelect::draw() {
     window->DrawList->_FringeScale = pixelGrid.onePhysicalPixel();
     window->DrawList->AddRectFilled(displayMin, displayMax, palette.bezel, style::dp(palette.bezelRounding));
     window->DrawList->AddRect(displayMin, displayMax, palette.bezelBorder,
-                              style::dp(palette.bezelRounding), 0, pixelGrid.snapThickness(style::dp(1.0f)));
+                              style::dp(palette.bezelRounding), 0, style::dp(1.0f));
     ImGui::ItemSize(ImRect(displayMin, displayMax));
 
     // Same rounded metrics as onPosChange() so the seven-segment digits stay
@@ -457,8 +457,7 @@ void FrequencySelect::draw() {
             const float dotX = pixelGrid.snapX(widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f));
             const float dotY = pixelGrid.snapY(widgetPos.y + (digitHeight * 0.88f));
             ImU32 dotColor = zeros ? palette.dimDot : palette.dot;
-            window->DrawList->AddCircleFilled(ImVec2(dotX, dotY),
-                                              pixelGrid.snapThickness(style::dp(1.5f)), dotColor);
+            window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
             commaOffset += commaWidth;
         }
     }
