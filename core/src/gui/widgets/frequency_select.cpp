@@ -55,11 +55,19 @@ struct FrequencyPixelGrid {
         return std::round(value * scaleY) / scaleY;
     }
 
-    float snapThickness(float value) const {
+    float physicalScale() const {
         // Framebuffer scales are normally uniform. The geometric mean keeps
-        // stroke quantization stable if a backend reports slightly different
-        // horizontal and vertical scale factors.
-        const float scale = std::sqrt(scaleX * scaleY);
+        // stroke and antialias quantization stable if a backend reports
+        // slightly different horizontal and vertical scale factors.
+        return std::sqrt(scaleX * scaleY);
+    }
+
+    float onePhysicalPixel() const {
+        return 1.0f / physicalScale();
+    }
+
+    float snapThickness(float value) const {
+        const float scale = physicalScale();
         return std::max(1.0f / scale, std::round(value * scale) / scale);
     }
 };
@@ -419,7 +427,9 @@ void FrequencySelect::draw() {
     // Keep high-quality filled-edge and line antialiasing for this custom
     // vector readout even if a theme changes the application's global style.
     const ImDrawListFlags previousDrawListFlags = window->DrawList->Flags;
+    const float previousFringeScale = window->DrawList->_FringeScale;
     window->DrawList->Flags |= ImDrawListFlags_AntiAliasedFill | ImDrawListFlags_AntiAliasedLines;
+    window->DrawList->_FringeScale = pixelGrid.onePhysicalPixel();
     window->DrawList->AddRectFilled(displayMin, displayMax, palette.bezel, style::dp(palette.bezelRounding));
     window->DrawList->AddRect(displayMin, displayMax, palette.bezelBorder,
                               style::dp(palette.bezelRounding), 0, pixelGrid.snapThickness(style::dp(1.0f)));
@@ -454,6 +464,7 @@ void FrequencySelect::draw() {
     }
 
     window->DrawList->Flags = previousDrawListFlags;
+    window->DrawList->_FringeScale = previousFringeScale;
 
     bool hovered = false;
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_None) &&
