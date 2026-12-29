@@ -196,6 +196,7 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["fftRate"] = 20;
     defConfig["fftSize"] = 65536;
     defConfig["fftWindow"] = "Nuttall";
+    defConfig["frequencyDisplayStyle"] = "Original Amber";
     defConfig["freqEntryCategory"] = "Ham";
     defConfig["freqEntryPage"] = "keypad";
     defConfig["frequency"] = 100000000.0;
