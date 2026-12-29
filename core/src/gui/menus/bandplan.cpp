@@ -42,14 +42,27 @@ namespace bandplanmenu {
             return;
         }
 
-        if (bandplan::bandplans.find(core::configManager.conf["bandPlan"]) != bandplan::bandplans.end()) {
-            std::string name = core::configManager.conf["bandPlan"];
-            bandplanId = std::distance(bandplan::bandplanNames.begin(), std::find(bandplan::bandplanNames.begin(),
-                                                                                  bandplan::bandplanNames.end(), name));
-            gui::waterfall.bandplan = &bandplan::bandplans[name];
+        std::string configuredPlan = core::configManager.conf.value("bandPlan", std::string("Geral"));
+        auto selectedPlan = bandplan::bandplans.find(configuredPlan);
+        if (selectedPlan == bandplan::bandplans.end()) {
+            // Migrate the previous "General" default and any unknown selection
+            // to the Brazilian plan when it is installed.
+            selectedPlan = bandplan::bandplans.find("Geral");
         }
-        else {
-            gui::waterfall.bandplan = &bandplan::bandplans[bandplan::bandplanNames[0]];
+        if (selectedPlan == bandplan::bandplans.end()) {
+            selectedPlan = bandplan::bandplans.begin();
+        }
+
+        const std::string selectedName = selectedPlan->first;
+        bandplanId = std::distance(bandplan::bandplanNames.begin(),
+                                   std::find(bandplan::bandplanNames.begin(),
+                                             bandplan::bandplanNames.end(), selectedName));
+        gui::waterfall.bandplan = &selectedPlan->second;
+
+        if (configuredPlan != selectedName) {
+            core::configManager.acquire();
+            core::configManager.conf["bandPlan"] = selectedName;
+            core::configManager.release(true);
         }
 
         bandPlanEnabled = core::configManager.conf["bandPlanEnabled"];
