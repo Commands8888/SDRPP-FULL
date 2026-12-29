@@ -32,60 +32,146 @@ bool isInArea(ImVec2 val, ImVec2 min, ImVec2 max) {
     return val.x >= min.x && val.x < max.x && val.y >= min.y && val.y < max.y;
 }
 
-static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cellMin,
-                             float cellWidth, float cellHeight,
-                             ImU32 litColor, ImU32 glowColor, ImU32 unlitColor) {
-    // Seven-segment bit order: A, B, C, D, E, F, G.
-    static const uint8_t masks[10] = {
-        0x3F, 0x06, 0x5B, 0x4F, 0x66,
-        0x6D, 0x7D, 0x07, 0x7F, 0x6F
-    };
-    digit = std::clamp(digit, 0, 9);
+static const uint8_t kSevenSegmentMasks[10] = {
+    0x3F, 0x06, 0x5B, 0x4F, 0x66,
+    0x6D, 0x7D, 0x07, 0x7F, 0x6F
+};
 
-    const float width = cellWidth * 0.80f;
-    const float height = cellHeight * 0.82f;
-    const float x = cellMin.x + (cellWidth - width) * 0.5f;
-    const float y = cellMin.y + (cellHeight - height) * 0.5f;
-    const float thickness = std::max(1.5f, std::min(width, height) * 0.105f);
-    const float middle = y + height * 0.5f;
-    const float right = x + width;
-    const float bottom = y + height;
-    const float gap = thickness * 0.18f;
+struct FrequencyDisplayPalette {
+    ImU32 lit;
+    ImU32 dimLit;
+    ImU32 glow;
+    ImU32 dimGlow;
+    ImU32 unlit;
+    ImU32 dot;
+    ImU32 dimDot;
+    ImU32 hoverIncrease;
+    ImU32 hoverDecrease;
+    ImU32 bezel;
+    ImU32 bezelBorder;
+    float bezelRounding;
+};
 
-    const ImVec2 segmentMin[7] = {
-        ImVec2(x + thickness, y),
-        ImVec2(right - thickness, y + thickness),
-        ImVec2(right - thickness, middle + gap),
-        ImVec2(x + thickness, bottom - thickness),
-        ImVec2(x, middle + gap),
-        ImVec2(x, y + thickness),
-        ImVec2(x + thickness, middle - thickness * 0.5f)
+static const FrequencyDisplayPalette& getFrequencyDisplayPalette(int style) {
+    static const FrequencyDisplayPalette amber = {
+        IM_COL32(255, 185, 88, 255), IM_COL32(255, 174, 73, 105),
+        IM_COL32(255, 142, 42, 54), IM_COL32(255, 142, 42, 10),
+        IM_COL32(255, 147, 55, 24), IM_COL32(255, 185, 88, 235),
+        IM_COL32(255, 174, 73, 95), IM_COL32(255, 184, 88, 45),
+        IM_COL32(255, 135, 52, 45), IM_COL32(12, 17, 20, 250),
+        IM_COL32(126, 88, 43, 165), 5.0f
     };
-    const ImVec2 segmentMax[7] = {
-        ImVec2(right - thickness, y + thickness),
-        ImVec2(right, middle - gap),
-        ImVec2(right, bottom - thickness),
-        ImVec2(right - thickness, bottom),
-        ImVec2(x + thickness, bottom - thickness),
-        ImVec2(x + thickness, middle - gap),
-        ImVec2(right - thickness, middle + thickness * 0.5f)
+    static const FrequencyDisplayPalette icom = {
+        IM_COL32(211, 234, 255, 255), IM_COL32(165, 204, 232, 112),
+        IM_COL32(112, 183, 239, 42), IM_COL32(112, 183, 239, 10),
+        IM_COL32(128, 173, 210, 23), IM_COL32(211, 234, 255, 235),
+        IM_COL32(165, 204, 232, 105), IM_COL32(125, 190, 245, 42),
+        IM_COL32(89, 151, 205, 42), IM_COL32(10, 19, 29, 250),
+        IM_COL32(91, 139, 177, 170), 6.0f
+    };
+    static const FrequencyDisplayPalette kenwood = {
+        IM_COL32(91, 239, 226, 255), IM_COL32(75, 211, 204, 108),
+        IM_COL32(28, 202, 192, 48), IM_COL32(28, 202, 192, 10),
+        IM_COL32(46, 139, 139, 25), IM_COL32(91, 239, 226, 238),
+        IM_COL32(75, 211, 204, 100), IM_COL32(43, 206, 197, 45),
+        IM_COL32(29, 159, 164, 45), IM_COL32(7, 20, 23, 250),
+        IM_COL32(48, 139, 145, 175), 5.0f
     };
 
-    const float glow = thickness * 0.65f;
-    for (int i = 0; i < 7; i++) {
-        const bool active = (masks[digit] & (1u << i)) != 0;
-        if (active) {
-            drawList->AddRectFilled(
-                ImVec2(segmentMin[i].x - glow, segmentMin[i].y - glow),
-                ImVec2(segmentMax[i].x + glow, segmentMax[i].y + glow),
-                glowColor, thickness
-            );
-        }
-        drawList->AddRectFilled(segmentMin[i], segmentMax[i],
-                                active ? litColor : unlitColor, thickness * 0.5f);
+    switch (style) {
+        case FREQUENCY_DISPLAY_ICOM_LCD: return icom;
+        case FREQUENCY_DISPLAY_KENWOOD: return kenwood;
+        default: return amber;
     }
 }
 
+// Icom uses rounded LCD-like capsules; Amber and Kenwood use faceted
+// segments, with Kenwood's heavier geometry and stronger chamfered ends.
+static void drawFrequencySegment(ImDrawList* drawList, const ImVec4& rect,
+                                 ImU32 color, int style, float glowPad = 0.0f) {
+    const float left = rect.x - glowPad;
+    const float top = rect.y - glowPad;
+    const float right = rect.z + glowPad;
+    const float bottom = rect.w + glowPad;
+    const float width = right - left;
+    const float height = bottom - top;
+
+    if (style == FREQUENCY_DISPLAY_ICOM_LCD) {
+        const float rounding = height * 0.5f;
+        drawList->AddRectFilled(ImVec2(left, top), ImVec2(right, bottom), color, rounding);
+        return;
+    }
+
+    const bool horizontal = width >= height;
+    const float shortSide = std::min(width, height);
+    const float bevelFactor = (style == FREQUENCY_DISPLAY_KENWOOD) ? 0.42f : 0.24f;
+    const float bevel = shortSide * bevelFactor;
+    ImVec2 points[6];
+
+    if (horizontal) {
+        const float midY = (top + bottom) * 0.5f;
+        points[0] = ImVec2(left + bevel, top);
+        points[1] = ImVec2(right - bevel, top);
+        points[2] = ImVec2(right, midY);
+        points[3] = ImVec2(right - bevel, bottom);
+        points[4] = ImVec2(left + bevel, bottom);
+        points[5] = ImVec2(left, midY);
+    }
+    else {
+        const float midX = (left + right) * 0.5f;
+        points[0] = ImVec2(left, top + bevel);
+        points[1] = ImVec2(midX, top);
+        points[2] = ImVec2(right, top + bevel);
+        points[3] = ImVec2(right, bottom - bevel);
+        points[4] = ImVec2(midX, bottom);
+        points[5] = ImVec2(left, bottom - bevel);
+    }
+    drawList->AddConvexPolyFilled(points, 6, color);
+}
+
+static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cellMin,
+                             float cellWidth, float cellHeight, int style,
+                             const FrequencyDisplayPalette& palette, bool leadingZero) {
+    digit = std::clamp(digit, 0, 9);
+
+    const float width = cellWidth * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.77f : 0.80f);
+    const float height = cellHeight * 0.82f;
+    const float x = cellMin.x + (cellWidth - width) * 0.5f;
+    const float y = cellMin.y + (cellHeight - height) * 0.5f;
+    const float thicknessFactor = (style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.087f
+                                : (style == FREQUENCY_DISPLAY_KENWOOD) ? 0.128f : 0.105f;
+    const float thickness = std::max(1.5f, std::min(width, height) * thicknessFactor);
+    const float middle = y + height * 0.5f;
+    const float right = x + width;
+    const float bottom = y + height;
+    const float verticalGap = thickness * ((style == FREQUENCY_DISPLAY_KENWOOD) ? 0.28f : 0.38f);
+    const float horizontalInset = thickness * 0.52f;
+
+    // Shared cell geometry keeps every style on the same optical centerline.
+    // Only segment shape, weight and finish differ.
+    const ImVec4 segments[7] = {
+        ImVec4(x + horizontalInset, y, right - horizontalInset, y + thickness),
+        ImVec4(right - thickness, y + thickness * 0.52f, right, middle - verticalGap),
+        ImVec4(right - thickness, middle + verticalGap, right, bottom - thickness * 0.52f),
+        ImVec4(x + horizontalInset, bottom - thickness, right - horizontalInset, bottom),
+        ImVec4(x, middle + verticalGap, x + thickness, bottom - thickness * 0.52f),
+        ImVec4(x, y + thickness * 0.52f, x + thickness, middle - verticalGap),
+        ImVec4(x + horizontalInset, middle - thickness * 0.5f,
+               right - horizontalInset, middle + thickness * 0.5f)
+    };
+
+    const ImU32 litColor = leadingZero ? palette.dimLit : palette.lit;
+    const ImU32 glowColor = leadingZero ? palette.dimGlow : palette.glow;
+    const float glowPad = thickness * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.34f : 0.42f);
+
+    for (int i = 0; i < 7; i++) {
+        const bool active = (kSevenSegmentMasks[digit] & (1u << i)) != 0;
+        if (active) {
+            drawFrequencySegment(drawList, segments[i], glowColor, style, glowPad);
+        }
+        drawFrequencySegment(drawList, segments[i], active ? litColor : palette.unlit, style);
+    }
+}
 FrequencySelect::FrequencySelect() {
 }
 
@@ -93,6 +179,11 @@ void FrequencySelect::init() {
     for (int i = 0; i < 12; i++) {
         digits[i] = 0;
     }
+}
+
+void FrequencySelect::setDisplayStyle(int style) {
+    displayStyle = std::clamp(style, (int)FREQUENCY_DISPLAY_AMBER,
+                              (int)FREQUENCY_DISPLAY_KENWOOD);
 }
 
 void FrequencySelect::onPosChange() {
@@ -231,14 +322,14 @@ void FrequencySelect::draw() {
         onPosChange();
     }
 
-    // A dark, softly outlined bezel makes the frequency readout feel like a small radio LCD.
+    const FrequencyDisplayPalette& palette = getFrequencyDisplayPalette(displayStyle);
     const float displayPadX = style::dp(4.0f);
     const float displayPadY = style::dp(3.0f);
     const ImVec2 displayMin(widgetPos.x - displayPadX, widgetPos.y - displayPadY);
     const ImVec2 displayMax(digitBottomMaxs[11].x + displayPadX, digitBottomMaxs[11].y + displayPadY);
-    window->DrawList->AddRectFilled(displayMin, displayMax, IM_COL32(12, 17, 20, 250), style::dp(5.0f));
-    window->DrawList->AddRect(displayMin, displayMax, IM_COL32(126, 88, 43, 165),
-                              style::dp(5.0f), 0, style::dp(1.0f));
+    window->DrawList->AddRectFilled(displayMin, displayMax, palette.bezel, style::dp(palette.bezelRounding));
+    window->DrawList->AddRect(displayMin, displayMax, palette.bezelBorder,
+                              style::dp(palette.bezelRounding), 0, style::dp(1.0f));
     ImGui::ItemSize(ImRect(displayMin, displayMax));
 
     // Same rounded metrics as onPosChange() so the seven-segment digits stay
@@ -254,18 +345,15 @@ void FrequencySelect::draw() {
             zeros = false;
         }
         int pos = i - firstDigit;
-        ImU32 litColor = zeros ? IM_COL32(255, 174, 73, 105) : IM_COL32(255, 185, 88, 255);
-        ImU32 glowColor = zeros ? IM_COL32(255, 142, 42, 12) : IM_COL32(255, 142, 42, 62);
-        ImU32 unlitColor = IM_COL32(255, 147, 55, 24);
         drawDigitalDigit(window->DrawList, digits[i],
                          ImVec2(widgetPos.x + (pos * digitWidth) + commaOffset, widgetPos.y),
                          (float)digitWidth, (float)digitHeight,
-                         litColor, glowColor, unlitColor);
+                         displayStyle, palette, zeros);
 
         if ((i + 1) % 3 == 0 && i < 11) {
             const float dotX = widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f);
             const float dotY = widgetPos.y + (digitHeight * 0.88f);
-            ImU32 dotColor = zeros ? IM_COL32(255, 174, 73, 95) : IM_COL32(255, 185, 88, 235);
+            ImU32 dotColor = zeros ? palette.dimDot : palette.dot;
             window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
             commaOffset += commaWidth;
         }
@@ -288,7 +376,7 @@ void FrequencySelect::draw() {
         for (int i = firstDigit; i < 12; i++) {
             onDigit = false;
             if (isInArea(mousePos, digitTopMins[i], digitTopMaxs[i])) {
-                window->DrawList->AddRectFilled(digitTopMins[i], digitTopMaxs[i], IM_COL32(255, 184, 88, 45));
+                window->DrawList->AddRectFilled(digitTopMins[i], digitTopMaxs[i], palette.hoverIncrease);
                 if (leftClick) {
                     pressDigit = i;
                     pressDir = 1;
@@ -297,7 +385,7 @@ void FrequencySelect::draw() {
                 onDigit = true;
             }
             if (isInArea(mousePos, digitBottomMins[i], digitBottomMaxs[i])) {
-                window->DrawList->AddRectFilled(digitBottomMins[i], digitBottomMaxs[i], IM_COL32(255, 135, 52, 45));
+                window->DrawList->AddRectFilled(digitBottomMins[i], digitBottomMaxs[i], palette.hoverDecrease);
                 if (leftClick) {
                     pressDigit = i;
                     pressDir = -1;

@@ -9,10 +9,17 @@ namespace bandplan {
     struct BandPlan_t;
 }
 
+enum FrequencyDisplayStyle {
+    FREQUENCY_DISPLAY_AMBER = 0,
+    FREQUENCY_DISPLAY_ICOM_LCD = 1,
+    FREQUENCY_DISPLAY_KENWOOD = 2
+};
+
 class FrequencySelect {
 public:
     FrequencySelect();
     void init();
+    void setDisplayStyle(int style);
     void draw();
     float getWidth();
     void setFrequency(int64_t freq);
@@ -48,6 +55,9 @@ private:
     ImVec2 digitTopMins[12];
     ImVec2 digitBottomMaxs[12];
     ImVec2 digitTopMaxs[12];
+
+    // Visual-only style; frequency editing and hitboxes stay independent.
+    int displayStyle = FREQUENCY_DISPLAY_AMBER;
 
     // The digital readout is always ten digits: one + three groups of three.
     int firstDigit = 2;
