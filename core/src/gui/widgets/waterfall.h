@@ -235,6 +235,10 @@ namespace ImGui {
 
         bool waterfallUpdate = false;
         bool waterfallRebuildPending = false;
+        bool waterfallTextureFullUpdate = true;
+        int waterfallHead = 0;
+        std::vector<int> waterfallDirtyRows;
+        std::vector<unsigned char> waterfallRowDirty;
 
         uint32_t waterfallPallet[WATERFALL_RESOLUTION];
 
@@ -293,6 +297,8 @@ namespace ImGui {
         float* latestFFT = NULL;
         float* latestFFTHold = NULL;
         float* smoothingBuf = NULL;
+        std::vector<ImVec2> fftTracePoints;
+        std::vector<ImVec2> fftHoldTracePoints;
         int currentFFTLine = 0;
         int fftLines = 0;
 

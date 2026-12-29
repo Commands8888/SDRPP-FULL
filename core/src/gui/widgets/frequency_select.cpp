@@ -173,10 +173,19 @@ static void drawFrequencySegment(ImDrawList* drawList, const ImVec4& rect,
     drawList->AddConvexPolyFilled(points, 6, color);
 }
 
+static ImU32 applyDigitOpacity(ImU32 color, float opacity) {
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    if (opacity >= 0.999f) { return color; }
+    const ImU32 alpha = (color >> 24) & 0xffu;
+    const ImU32 fadedAlpha = (ImU32)std::lround((float)alpha * opacity);
+    return (color & 0x00ffffffu) | (fadedAlpha << 24);
+}
+
 static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cellMin,
                              float cellWidth, float cellHeight, int style,
                              const FrequencyPixelGrid& pixelGrid,
-                             const FrequencyDisplayPalette& palette, bool leadingZero) {
+                             const FrequencyDisplayPalette& palette, bool leadingZero,
+                             float opacity) {
     digit = std::clamp(digit, 0, 9);
 
     // Quantize dimensions in framebuffer pixels, not logical UI units. This
@@ -192,8 +201,9 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
     const float middle = pixelGrid.snapY(y + height * 0.5f);
     const float right = pixelGrid.snapX(x + width);
     const float bottom = pixelGrid.snapY(y + height);
-    const ImU32 litColor = leadingZero ? palette.dimLit : palette.lit;
-    const ImU32 glowColor = leadingZero ? palette.dimGlow : palette.glow;
+    const ImU32 litColor = applyDigitOpacity(leadingZero ? palette.dimLit : palette.lit, opacity);
+    const ImU32 glowColor = applyDigitOpacity(leadingZero ? palette.dimGlow : palette.glow, opacity);
+    const ImU32 unlitColor = applyDigitOpacity(palette.unlit, opacity);
 
     // Amber remains the everyday/default style, so keep its original
     // AddRectFilled path and segment metrics. This avoids extra polygon
@@ -234,7 +244,7 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
             drawList->AddRectFilled(
                 ImVec2(pixelGrid.snapX(segmentMin[i].x), pixelGrid.snapY(segmentMin[i].y)),
                 ImVec2(pixelGrid.snapX(segmentMax[i].x), pixelGrid.snapY(segmentMax[i].y)),
-                active ? litColor : palette.unlit, thickness * 0.5f
+                active ? litColor : unlitColor, thickness * 0.5f
             );
         }
         return;
@@ -262,7 +272,7 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
             drawFrequencySegment(drawList, segments[i], pixelGrid, glowColor, style, glowPad);
         }
         drawFrequencySegment(drawList, segments[i], pixelGrid,
-                             active ? litColor : palette.unlit, style);
+                             active ? litColor : unlitColor, style);
     }
 }
 FrequencySelect::FrequencySelect() {
@@ -271,7 +281,11 @@ FrequencySelect::FrequencySelect() {
 void FrequencySelect::init() {
     for (int i = 0; i < 12; i++) {
         digits[i] = 0;
+        displayedDigits[i] = 0;
+        transitionFromDigits[i] = 0;
+        digitTransitionStart[i] = -1.0;
     }
+    digitAnimationInitialized = false;
 }
 
 void FrequencySelect::setDisplayStyle(int style) {
@@ -443,16 +457,51 @@ void FrequencySelect::draw() {
     int commaWidth = (int)roundf(commaSz.x);
     int commaOffset = 0;
     bool zeros = true;
+    constexpr double digitTransitionSeconds = 0.085;
+    const double animationTime = ImGui::GetTime();
+
+    if (!digitAnimationInitialized) {
+        for (int i = 0; i < 12; i++) {
+            displayedDigits[i] = digits[i];
+            transitionFromDigits[i] = digits[i];
+            digitTransitionStart[i] = -1.0;
+        }
+        digitAnimationInitialized = true;
+    }
 
     for (int i = firstDigit; i < 12; i++) {
         if (digits[i] != 0) {
             zeros = false;
         }
         int pos = i - firstDigit;
-        drawDigitalDigit(window->DrawList, digits[i],
-                         ImVec2(widgetPos.x + (pos * digitWidth) + commaOffset, widgetPos.y),
-                         (float)digitWidth, (float)digitHeight,
-                         displayStyle, pixelGrid, palette, zeros);
+        if (digits[i] != displayedDigits[i]) {
+            transitionFromDigits[i] = displayedDigits[i];
+            displayedDigits[i] = digits[i];
+            digitTransitionStart[i] = animationTime;
+        }
+
+        float transition = 1.0f;
+        if (digitTransitionStart[i] >= 0.0) {
+            transition = (float)((animationTime - digitTransitionStart[i])
+                                 / digitTransitionSeconds);
+            transition = std::clamp(transition, 0.0f, 1.0f);
+            if (transition >= 1.0f) { digitTransitionStart[i] = -1.0; }
+        }
+
+        const ImVec2 digitPos(widgetPos.x + (pos * digitWidth) + commaOffset, widgetPos.y);
+        if (transition < 1.0f) {
+            drawDigitalDigit(window->DrawList, transitionFromDigits[i], digitPos,
+                             (float)digitWidth, (float)digitHeight,
+                             displayStyle, pixelGrid, palette, zeros, 1.0f - transition);
+            drawDigitalDigit(window->DrawList, digits[i], digitPos,
+                             (float)digitWidth, (float)digitHeight,
+                             displayStyle, pixelGrid, palette, zeros, transition);
+        }
+        else {
+            drawDigitalDigit(window->DrawList, digits[i], digitPos,
+                             (float)digitWidth, (float)digitHeight,
+                             displayStyle, pixelGrid, palette, zeros, 1.0f);
+        }
 
         if ((i + 1) % 3 == 0 && i < 11) {
             const float dotX = pixelGrid.snapX(widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f));
