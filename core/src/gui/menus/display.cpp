@@ -241,6 +241,9 @@ namespace displaymenu {
                     core::configManager.acquire();
                     core::configManager.conf["frequencyDisplayStyle"] = frequencyDisplayStyleNames[frequencyDisplayStyleId];
                     core::configManager.release(true);
+                    // This is an explicit user preference change: persist it now rather than
+                    // relying only on the periodic autosave or application shutdown.
+                    core::configManager.save();
                 }
                 if (selected) { ImGui::SetItemDefaultFocus(); }
             }
