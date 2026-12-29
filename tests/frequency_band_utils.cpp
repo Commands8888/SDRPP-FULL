@@ -18,6 +18,7 @@ int main() {
 
     assert(defaultTuneFrequency(1800000.0, 2000000.0, 0.0) == 1900000.0);
     assert(defaultTuneFrequency(14000000.0, 14350000.0, 14125000.0) == 14125000.0);
+    assert(defaultTuneFrequency(14000000.0, 14350000.0, 50000000.0) == 14175000.0);
 
     // A complete band outside the selected source range remains unavailable.
     assert(!overlapsTuningRange(3500000.0, 3900000.0, true, 120000000, 1750000000));
