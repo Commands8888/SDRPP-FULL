@@ -22,12 +22,14 @@ inline double defaultTuneFrequency(double start, double end, double defFreq) {
 
 inline bool isWithinTuningRange(double frequency, bool rangeLimited,
                                 uint64_t minFreq, uint64_t maxFreq) {
-    return !rangeLimited || (frequency >= (double)minFreq && frequency <= (double)maxFreq);
+    return !rangeLimited || (minFreq <= maxFreq
+        && frequency >= (double)minFreq && frequency <= (double)maxFreq);
 }
 
 inline bool overlapsTuningRange(double start, double end, bool rangeLimited,
                                 uint64_t minFreq, uint64_t maxFreq) {
-    return !rangeLimited || (end >= (double)minFreq && start <= (double)maxFreq);
+    return !rangeLimited || (minFreq <= maxFreq
+        && end >= (double)minFreq && start <= (double)maxFreq);
 }
 
 // Prefer a band's saved frequency when it is still usable. Otherwise use its
