@@ -193,7 +193,7 @@ namespace demod {
 
         void showMenu() {
             float menuWidth = ImGui::GetContentRegionAvail().x;
-            ImGui::Text("Signal constellation+slicer levels: ");
+            ImGui::Text("Signal Constellation & Slicer Levels");
             ImGui::SetNextItemWidth(menuWidth);
             constDiag.draw(ImVec2(0, 20));
 
