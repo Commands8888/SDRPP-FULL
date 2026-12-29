@@ -1,5 +1,6 @@
 #include <gui/widgets/frequency_select.h>
 #include <gui/widgets/bandplan.h>
+#include <gui/widgets/frequency_band_utils.h>
 #include <gui/widgets/popup_dialog.h>
 #include <config.h>
 #include <core.h>
@@ -690,11 +691,7 @@ void FrequencySelect::commitEntry() {
 
 // Coarse filter bucket for the band picker's category row.
 static const char* bandCategory(const std::string& type) {
-    if (type == "amateur" || type == "amateur1") { return "Ham"; }
-    if (type == "broadcast") { return "Bcast"; }
-    if (type == "aviation" || type == "aircraft") { return "Air"; }
-    if (type == "marine" || type == "marine1") { return "Marine"; }
-    return "Util";
+    return frequency_band_utils::categoryForType(type);
 }
 
 static int radioModeFromString(const std::string& mode) {
@@ -791,7 +788,7 @@ void FrequencySelect::drawKeypad() {
         auto& conf = core::configManager.conf;
         page = (conf.value("freqEntryPage", "keypad") == "band") ? 0 : 1;
         category = conf.value("freqEntryCategory", "Ham");
-        planName = conf.value("bandPlan", "General");
+        planName = conf.value("bandPlan", "Geral");
         core::configManager.release();
         ImGui::OpenPopup("F-INP##sdrpp_freq_keypad");
     }
@@ -943,9 +940,10 @@ void FrequencySelect::drawBandPage(bool& close, float totalWidth) {
     ImVec2 sp = ImGui::GetStyle().ItemSpacing;
     ImVec2 cancelSz(totalWidth, style::dp(42.0f));
 
-    // Resolve the selected plan with the same fallback as bandplanmenu::init().
+    // Resolve the selected plan deterministically. "Geral" is the Brazilian
+    // default; the first loaded plan is only a fallback for custom installs.
     auto it = bandplan::bandplans.find(planName);
-    if (it == bandplan::bandplans.end()) { it = bandplan::bandplans.find("General"); }
+    if (it == bandplan::bandplans.end()) { it = bandplan::bandplans.find("Geral"); }
     if (it == bandplan::bandplans.end() && !bandplan::bandplans.empty()) { it = bandplan::bandplans.begin(); }
     if (it == bandplan::bandplans.end()) {
         ImGui::TextDisabled("No band plan loaded");
@@ -954,38 +952,80 @@ void FrequencySelect::drawBandPage(bool& close, float totalWidth) {
     }
     const bandplan::BandPlan_t& plan = it->second;
 
-    // Bands within the source tuning range (minFreq/maxFreq are display-domain,
-    // same as the band plan), tagged with their category bucket.
+    // Keep the whole plan visible. Source limits affect whether a band key can
+    // be selected, not whether its category or band is listed.
+    json bandMemory = json::object();
+    core::configManager.acquire();
+    if (core::configManager.conf.contains("bandMemory")
+        && core::configManager.conf["bandMemory"].is_object()) {
+        bandMemory = core::configManager.conf["bandMemory"];
+    }
+    core::configManager.release();
+
     struct BandEntry {
         const bandplan::Band_t* band;
         const char* cat;
+        bool tunable;
     };
     std::vector<BandEntry> avail;
+    avail.reserve(plan.bands.size());
     for (const auto& b : plan.bands) {
-        if (limitFreq && (b.end < (double)minFreq || b.start > (double)maxFreq)) { continue; }
-        avail.push_back({ &b, bandCategory(b.type) });
+        bool hasRememberedFrequency = false;
+        double rememberedFrequency = 0.0;
+        auto saved = bandMemory.find(b.name);
+        if (saved != bandMemory.end() && saved->is_object()) {
+            auto savedFrequency = saved->find("freq");
+            if (savedFrequency != saved->end() && savedFrequency->is_number()) {
+                hasRememberedFrequency = true;
+                rememberedFrequency = savedFrequency->get<double>();
+            }
+        }
+
+        const double targetFrequency = frequency_band_utils::selectionFrequency(
+            b.start, b.end, b.defFreq,
+            hasRememberedFrequency, rememberedFrequency,
+            limitFreq, minFreq, maxFreq);
+        const bool tunable = frequency_band_utils::isWithinTuningRange(
+            targetFrequency, limitFreq, minFreq, maxFreq);
+        avail.push_back({ &b, bandCategory(b.type), tunable });
     }
 
-    // Category row: only non-empty buckets, plus All. A persisted category that
-    // vanished (plan or tuning range changed) falls back to All for display.
-    static const char* buckets[] = { "Ham", "Bcast", "Air", "Marine", "Util" };
-    bool present[5] = {};
+    // Categories are derived from the complete plan, never from the current
+    // hardware window. This keeps HAM/PX discoverable while using converters.
+    static const char* buckets[] = { "Ham", "PX", "Bcast", "Air", "Marine", "Util" };
+    bool present[6] = {};
     for (const auto& e : avail) {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             if (!strcmp(e.cat, buckets[i])) { present[i] = true; break; }
         }
     }
+
     std::string effective = "All";
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         if (present[i] && category == buckets[i]) { effective = category; }
     }
-    std::string newCategory;
-    for (int i = 0; i < 5; i++) {
-        if (!present[i]) { continue; }
-        if (segButton(buckets[i], effective == buckets[i], ImVec2(0, 0))) { newCategory = buckets[i]; }
-        ImGui::SameLine();
+
+    // Six categories plus All are laid out as four compact columns. This
+    // avoids squeezing the labels or pushing the last buttons outside F-INP.
+    std::vector<const char*> categoryButtons;
+    for (int i = 0; i < 6; i++) {
+        if (present[i]) { categoryButtons.push_back(buckets[i]); }
     }
-    if (segButton("All", effective == "All", ImVec2(0, 0))) { newCategory = "All"; }
+    categoryButtons.push_back("All");
+
+    const float categoryButtonWidth = (totalWidth - 3.0f * sp.x) / 4.0f;
+    const ImVec2 categoryButtonSize(categoryButtonWidth, style::dp(30.0f));
+    std::string newCategory;
+    for (int i = 0; i < (int)categoryButtons.size(); i++) {
+        if ((i % 4) != 0) { ImGui::SameLine(); }
+        else if (i > 0) { ImGui::Spacing(); }
+
+        const char* label = categoryButtons[i];
+        if (segButton(label, effective == label, categoryButtonSize)) {
+            newCategory = label;
+        }
+    }
+
     if (!newCategory.empty() && newCategory != category) {
         category = newCategory;
         effective = newCategory;
@@ -995,17 +1035,17 @@ void FrequencySelect::drawBandPage(bool& close, float totalWidth) {
     }
     ImGui::Spacing();
 
-    std::vector<const bandplan::Band_t*> shown;
+    std::vector<const BandEntry*> shown;
     for (const auto& e : avail) {
-        if (effective == "All" || effective == e.cat) { shown.push_back(e.band); }
+        if (effective == "All" || effective == e.cat) { shown.push_back(&e); }
     }
 
     if (shown.empty()) {
-        ImGui::TextDisabled("No bands in the tuning range");
+        ImGui::TextDisabled("No bands in this category");
     }
     else {
-        // 4-column grid of band keys in a child capped at ~4.5 rows; the half
-        // row hints that the grid scrolls.
+        // Four-column grid, capped at ~4.5 rows; longer plans scroll inside
+        // the child without changing the overall F-INP dialog dimensions.
         float keyW = (totalWidth - 3.0f * sp.x) / 4.0f;
         float keyH = style::dp(52.0f);
         int rows = ((int)shown.size() + 3) / 4;
@@ -1014,33 +1054,59 @@ void FrequencySelect::drawBandPage(bool& close, float totalWidth) {
         float childW = totalWidth + (scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f);
         ImGui::BeginChild("##sdrpp_band_grid", ImVec2(childW, gridH), false);
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImU32 mainCol = ImGui::GetColorU32(ImGuiCol_Text);
-        ImU32 subCol = ImGui::GetColorU32(ImGuiCol_Text, 0.75f);
         char id[32];
         for (int i = 0; i < (int)shown.size(); i++) {
-            const bandplan::Band_t& b = *shown[i];
+            const BandEntry& item = *shown[i];
+            const bandplan::Band_t& b = *item.band;
             ImGui::SetCursorPos(ImVec2((i % 4) * (keyW + sp.x), (i / 4) * (keyH + sp.y)));
             snprintf(id, sizeof(id), "##sdrpp_band_%d", i);
-            if (ImGui::Button(id, ImVec2(keyW, keyH))) {
-                selectBand(b, plan);
-                close = true;
-            }
+
+            // Disabled bands remain visible but cannot trigger a retune. The
+            // label and tooltip explain why without modifying source limits.
+            ImGui::BeginDisabled(!item.tunable);
+            const bool clicked = ImGui::Button(id, ImVec2(keyW, keyH));
             ImVec2 bmin = ImGui::GetItemRectMin();
             ImVec2 bmax = ImGui::GetItemRectMax();
             float cx = (bmin.x + bmax.x) / 2.0f;
             float maxW = keyW - style::dp(8.0f);
             std::string main = mhzLabel(b.start);
-            std::string sub = wavelengthToken(b.name);
-            if (sub.empty() && strcmp(bandCategory(b.type), "Ham")) { sub = b.name; }
-            dl->PushClipRect(bmin, bmax, true);
-            if (sub.empty()) {
-                centeredLabel(dl, style::bigFont, style::dp(22.0f), ImVec2(cx, (bmin.y + bmax.y) / 2.0f), maxW, mainCol, main.c_str());
+            std::string sub;
+            if (!item.tunable) {
+                sub = "OUT OF RANGE";
             }
             else {
-                centeredLabel(dl, style::bigFont, style::dp(22.0f), ImVec2(cx, bmin.y + keyH * 0.36f), maxW, mainCol, main.c_str());
-                centeredLabel(dl, style::baseFont, style::dp(12.0f), ImVec2(cx, bmin.y + keyH * 0.76f), maxW, subCol, sub.c_str());
+                sub = wavelengthToken(b.name);
+                if (sub.empty() && strcmp(bandCategory(b.type), "Ham")) { sub = b.name; }
+            }
+
+            ImU32 mainCol = ImGui::GetColorU32(ImGuiCol_Text);
+            ImU32 subCol = ImGui::GetColorU32(ImGuiCol_Text, 0.75f);
+            dl->PushClipRect(bmin, bmax, true);
+            if (sub.empty()) {
+                centeredLabel(dl, style::bigFont, style::dp(22.0f),
+                              ImVec2(cx, (bmin.y + bmax.y) / 2.0f),
+                              maxW, mainCol, main.c_str());
+            }
+            else {
+                centeredLabel(dl, style::bigFont, style::dp(22.0f),
+                              ImVec2(cx, bmin.y + keyH * 0.36f),
+                              maxW, mainCol, main.c_str());
+                centeredLabel(dl, style::baseFont, style::dp(12.0f),
+                              ImVec2(cx, bmin.y + keyH * 0.76f),
+                              maxW, subCol, sub.c_str());
             }
             dl->PopClipRect();
+
+            if (!item.tunable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Unavailable with the current source.\nDial range: %.3f - %.3f MHz",
+                                  (double)minFreq / 1e6, (double)maxFreq / 1e6);
+            }
+            ImGui::EndDisabled();
+
+            if (clicked) {
+                selectBand(b, plan);
+                close = true;
+            }
         }
         ImGui::EndChild();
     }
@@ -1058,6 +1124,9 @@ void FrequencySelect::selectBand(const bandplan::Band_t& band, const bandplan::B
     }
 
     double targetFreq = 0.0;
+    double rememberedFrequency = 0.0;
+    bool hasRememberedFrequency = false;
+    bool rememberedFrequencyUsable = false;
     int targetMode = -1;
 
     core::configManager.acquire();
@@ -1069,23 +1138,44 @@ void FrequencySelect::selectBand(const bandplan::Band_t& band, const bandplan::B
             break;
         }
     }
-    // Memory is keyed by band name; containment revalidates it because names
-    // repeat across plans (and within: e.g. "Shortwave Broadcast" segments).
+
+    // Memory is keyed by band name; revalidate both band membership and the
+    // active source range before restoring it.
     auto mit = mem.find(band.name);
     if (mit != mem.end() && mit->is_object()) {
-        double f = mit->value("freq", 0.0);
-        if (f >= band.start && f <= band.end) {
-            targetFreq = f;
-            int m = mit->value("mode", -1);
-            if (m >= RADIO_IFACE_MODE_NFM && m <= RADIO_IFACE_MODE_CWR) { targetMode = m; }
+        auto savedFrequency = mit->find("freq");
+        if (savedFrequency != mit->end() && savedFrequency->is_number()) {
+            hasRememberedFrequency = true;
+            rememberedFrequency = savedFrequency->get<double>();
+            rememberedFrequencyUsable =
+                rememberedFrequency >= band.start && rememberedFrequency <= band.end
+                && frequency_band_utils::isWithinTuningRange(
+                    rememberedFrequency, limitFreq, minFreq, maxFreq);
+        }
+        if (rememberedFrequencyUsable) {
+            auto savedMode = mit->find("mode");
+            if (savedMode != mit->end() && savedMode->is_number_integer()) {
+                int mode = savedMode->get<int>();
+                if (mode >= RADIO_IFACE_MODE_NFM && mode <= RADIO_IFACE_MODE_CWR) {
+                    targetMode = mode;
+                }
+            }
         }
     }
+
+    targetFreq = frequency_band_utils::selectionFrequency(
+        band.start, band.end, band.defFreq,
+        hasRememberedFrequency, rememberedFrequency,
+        limitFreq, minFreq, maxFreq);
     core::configManager.release(true);
 
-    if (targetFreq <= 0.0) {
-        targetFreq = (band.defFreq > 0.0) ? band.defFreq
-                                          : round((band.start + band.end) / 2.0 / 1000.0) * 1000.0;
+    // Last-line guard: even if the source range changes between drawing and
+    // activation, never send an out-of-range frequency to the tuner.
+    if (!frequency_band_utils::isWithinTuningRange(
+            targetFreq, limitFreq, minFreq, maxFreq)) {
+        return;
     }
+
     if (targetMode < 0) {
         targetMode = radioModeFromString(band.defMode);
         if (targetMode < 0) { targetMode = heuristicRadioMode(band); }
