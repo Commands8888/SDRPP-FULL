@@ -433,7 +433,7 @@
     },
     {
       "name": "PX/Rádio Cidadão 11m Brasil | AM/SSB",
-      "type": "utility",
+      "type": "px",
       "start": 26960000,
       "end": 27860000
     },
