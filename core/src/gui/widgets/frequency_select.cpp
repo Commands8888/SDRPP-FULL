@@ -475,17 +475,22 @@ void FrequencySelect::draw() {
         }
         int pos = i - firstDigit;
         if (digits[i] != displayedDigits[i]) {
-            transitionFromDigits[i] = displayedDigits[i];
+            // Keep an in-flight transition's origin/time stable while tuning
+            // quickly; only its target digit follows the live dial value.
+            if (digitTransitionStart[i] < 0.0) {
+                transitionFromDigits[i] = displayedDigits[i];
+                digitTransitionStart[i] = animationTime;
+            }
             displayedDigits[i] = digits[i];
-            digitTransitionStart[i] = animationTime;
         }
 
         float transition = 1.0f;
         if (digitTransitionStart[i] >= 0.0) {
-            transition = (float)((animationTime - digitTransitionStart[i])
-                                 / digitTransitionSeconds);
-            transition = std::clamp(transition, 0.0f, 1.0f);
-            if (transition >= 1.0f) { digitTransitionStart[i] = -1.0; }
+            const float linear = std::clamp(
+                (float)((animationTime - digitTransitionStart[i]) / digitTransitionSeconds),
+                0.0f, 1.0f);
+            transition = linear * linear * (3.0f - 2.0f * linear);
+            if (linear >= 1.0f) { digitTransitionStart[i] = -1.0; }
         }
 
         const ImVec2 digitPos(widgetPos.x + (pos * digitWidth) + commaOffset, widgetPos.y);
