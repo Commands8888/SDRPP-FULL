@@ -63,7 +63,7 @@ static const FrequencyDisplayPalette& getFrequencyDisplayPalette(int style) {
     };
     static const FrequencyDisplayPalette icom = {
         IM_COL32(211, 234, 255, 255), IM_COL32(165, 204, 232, 112),
-        IM_COL32(112, 183, 239, 42), IM_COL32(112, 183, 239, 10),
+        IM_COL32(112, 183, 255, 76), IM_COL32(112, 183, 239, 18),
         IM_COL32(128, 173, 210, 23), IM_COL32(211, 234, 255, 235),
         IM_COL32(165, 204, 232, 105), IM_COL32(125, 190, 245, 42),
         IM_COL32(89, 151, 205, 42), IM_COL32(10, 19, 29, 250),
@@ -202,7 +202,7 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
                right - horizontalInset, middle + thickness * 0.5f)
     };
 
-    const float glowPad = thickness * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.34f : 0.42f);
+    const float glowPad = thickness * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.50f : 0.42f);
     for (int i = 0; i < 7; i++) {
         const bool active = (kSevenSegmentMasks[digit] & (1u << i)) != 0;
         if (active) {
