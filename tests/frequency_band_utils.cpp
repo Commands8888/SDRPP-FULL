@@ -22,6 +22,8 @@ int main() {
     // A complete band outside the selected source range remains unavailable.
     assert(!overlapsTuningRange(3500000.0, 3900000.0, true, 120000000, 1750000000));
     assert(!isWithinTuningRange(3700000.0, true, 120000000, 1750000000));
+    assert(!overlapsTuningRange(3500000.0, 3900000.0, true, 8000000, 7000000));
+    assert(!isWithinTuningRange(7500000.0, true, 8000000, 7000000));
 
     // All bands remain available when the source does not publish a tuning limit.
     assert(overlapsTuningRange(3500000.0, 3900000.0, false, 0, 0));
