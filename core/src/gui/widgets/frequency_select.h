@@ -59,6 +59,12 @@ private:
     // Visual-only style; frequency editing and hitboxes stay independent.
     int displayStyle = FREQUENCY_DISPLAY_AMBER;
 
+    // Visual crossfade state per digit; the tuning value itself remains immediate.
+    int displayedDigits[12] = {};
+    int transitionFromDigits[12] = {};
+    double digitTransitionStart[12] = {};
+    bool digitAnimationInitialized = false;
+
     // The digital readout is always ten digits: one + three groups of three.
     int firstDigit = 2;
     uint64_t lastScaleEpoch = 0;

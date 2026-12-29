@@ -1,4 +1,5 @@
 #include <gui/widgets/waterfall.h>
+#include <gui/widgets/waterfall_ring_buffer.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imutils.h>
@@ -125,8 +126,13 @@ namespace ImGui {
 
     void WaterFall::init() {
         glGenTextures(1, &textureId);
+        glBindTexture(GL_TEXTURE_2D, textureId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glBindTexture(GL_TEXTURE_2D, 0);
         textureWidth = 0;
         textureHeight = 0;
+        waterfallTextureFullUpdate = true;
     }
 
     void WaterFall::drawFFT() {
@@ -171,30 +177,39 @@ namespace ImGui {
             window->DrawList->AddText(ImVec2(roundf(xPos - (txtSz.x / 2.0)), fftAreaMax.y + txtSz.y), text, buf);
         }
 
-        // Data
-        if (latestFFT != NULL && fftLines != 0) {
-            for (int i = 1; i < dataWidth; i++) {
-                double aPos = fftAreaMax.y - ((latestFFT[i - 1] - fftMin) * scaleFactor);
-                double bPos = fftAreaMax.y - ((latestFFT[i] - fftMin) * scaleFactor);
-                aPos = std::clamp<double>(aPos, fftAreaMin.y + 1, fftAreaMax.y);
-                bPos = std::clamp<double>(bPos, fftAreaMin.y + 1, fftAreaMax.y);
-                window->DrawList->AddLine(ImVec2(fftAreaMin.x + i - 1, roundf(aPos)),
-                                          ImVec2(fftAreaMin.x + i, roundf(bPos)), trace, 1.0);
-                window->DrawList->AddLine(ImVec2(fftAreaMin.x + i, roundf(bPos)),
-                                          ImVec2(fftAreaMin.x + i, fftAreaMax.y), shadow, 1.0);
+        // Data: reuse point storage and submit the trace as one polyline.
+        // Pixel positions and the existing per-column shadow are preserved.
+        if (latestFFT != NULL && fftLines != 0 && dataWidth > 1) {
+            if (fftTracePoints.size() != (size_t)dataWidth) {
+                fftTracePoints.resize((size_t)dataWidth);
             }
+            for (int i = 0; i < dataWidth; i++) {
+                double yPos = fftAreaMax.y - ((latestFFT[i] - fftMin) * scaleFactor);
+                yPos = std::clamp<double>(yPos, fftAreaMin.y + 1, fftAreaMax.y);
+                const float snappedY = roundf((float)yPos);
+                fftTracePoints[i] = ImVec2(fftAreaMin.x + i, snappedY);
+                if (i > 0) {
+                    window->DrawList->AddLine(ImVec2(fftAreaMin.x + i, snappedY),
+                                              ImVec2(fftAreaMin.x + i, fftAreaMax.y),
+                                              shadow, 1.0f);
+                }
+            }
+            window->DrawList->AddPolyline(fftTracePoints.data(), dataWidth,
+                                          trace, ImDrawFlags_None, 1.0f);
         }
 
-        // Hold
-        if (fftHold && latestFFT != NULL && latestFFTHold != NULL && fftLines != 0) {
-            for (int i = 1; i < dataWidth; i++) {
-                double aPos = fftAreaMax.y - ((latestFFTHold[i - 1] - fftMin) * scaleFactor);
-                double bPos = fftAreaMax.y - ((latestFFTHold[i] - fftMin) * scaleFactor);
-                aPos = std::clamp<double>(aPos, fftAreaMin.y + 1, fftAreaMax.y);
-                bPos = std::clamp<double>(bPos, fftAreaMin.y + 1, fftAreaMax.y);
-                window->DrawList->AddLine(ImVec2(fftAreaMin.x + i - 1, roundf(aPos)),
-                                          ImVec2(fftAreaMin.x + i, roundf(bPos)), traceHold, 1.0);
+        // Hold: use the same cached-polyline path for the secondary trace.
+        if (fftHold && latestFFTHold != NULL && fftLines != 0 && dataWidth > 1) {
+            if (fftHoldTracePoints.size() != (size_t)dataWidth) {
+                fftHoldTracePoints.resize((size_t)dataWidth);
             }
+            for (int i = 0; i < dataWidth; i++) {
+                double yPos = fftAreaMax.y - ((latestFFTHold[i] - fftMin) * scaleFactor);
+                yPos = std::clamp<double>(yPos, fftAreaMin.y + 1, fftAreaMax.y);
+                fftHoldTracePoints[i] = ImVec2(fftAreaMin.x + i, roundf((float)yPos));
+            }
+            window->DrawList->AddPolyline(fftHoldTracePoints.data(), dataWidth,
+                                          traceHold, ImDrawFlags_None, 1.0f);
         }
 
         FFTRedrawArgs args;
@@ -228,7 +243,24 @@ namespace ImGui {
         }
         {
             std::lock_guard<std::mutex> lck(texMtx);
-            window->DrawList->AddImage((void*)(intptr_t)textureId, wfMin, wfMax);
+            if (waterfallHeight > 0 && waterfallHead > 0) {
+                const int firstRows = waterfall_ring_buffer::firstSegmentRowCount(
+                    waterfallHead, waterfallHeight);
+                const float firstHeight = (wfMax.y - wfMin.y)
+                                        * ((float)firstRows / (float)waterfallHeight);
+                const float splitUv = (float)waterfallHead / (float)waterfallHeight;
+                const ImVec2 splitPos(wfMax.x, wfMin.y + firstHeight);
+
+                window->DrawList->AddImage((void*)(intptr_t)textureId,
+                                           wfMin, splitPos,
+                                           ImVec2(0.0f, splitUv), ImVec2(1.0f, 1.0f));
+                window->DrawList->AddImage((void*)(intptr_t)textureId,
+                                           ImVec2(wfMin.x, splitPos.y), wfMax,
+                                           ImVec2(0.0f, 0.0f), ImVec2(1.0f, splitUv));
+            }
+            else {
+                window->DrawList->AddImage((void*)(intptr_t)textureId, wfMin, wfMax);
+            }
         }
         
         ImVec2 mPos = ImGui::GetMousePos();
@@ -738,35 +770,43 @@ namespace ImGui {
 
     void WaterFall::rebuildWaterfallFb() {
         waterfallRebuildPending = false;
-        if (!waterfallVisible || rawFFTs == NULL) {
+        if (!waterfallVisible || rawFFTs == NULL
+            || dataWidth <= 0 || waterfallHeight <= 0 || rawFFTSize <= 0) {
             return;
         }
-        double offsetRatio = viewOffset / (wholeBandwidth / 2.0);
-        int drawDataSize;
-        int drawDataStart;
-        // TODO: Maybe put on the stack for faster alloc?
-        float* tempData = new float[dataWidth];
-        float pixel;
-        float dataRange = waterfallMax - waterfallMin;
-        int count = std::min<float>(waterfallHeight, fftLines);
-        if (rawFFTs != NULL && fftLines >= 0) {
-            for (int i = 0; i < count; i++) {
-                drawDataSize = (viewBandwidth / wholeBandwidth) * rawFFTSize;
-                drawDataStart = (((double)rawFFTSize / 2.0) * (offsetRatio + 1)) - (drawDataSize / 2);
-                doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, &rawFFTs[((i + currentFFTLine) % waterfallHeight) * rawFFTSize], tempData);
-                for (int j = 0; j < dataWidth; j++) {
-                    pixel = (std::clamp<float>(tempData[j], waterfallMin, waterfallMax) - waterfallMin) / dataRange;
-                    waterfallFb[(i * dataWidth) + j] = waterfallPallet[(int)(pixel * (WATERFALL_RESOLUTION - 1))];
-                }
-            }
 
-            for (int i = count; i < waterfallHeight; i++) {
-                for (int j = 0; j < dataWidth; j++) {
-                    waterfallFb[(i * dataWidth) + j] = (uint32_t)255 << 24;
-                }
+        const double offsetRatio = viewOffset / (wholeBandwidth / 2.0);
+        const int drawDataSize = (viewBandwidth / wholeBandwidth) * rawFFTSize;
+        const int drawDataStart = (((double)rawFFTSize / 2.0) * (offsetRatio + 1))
+                                - (drawDataSize / 2);
+        const float dataRange = waterfallMax - waterfallMin;
+        const int count = std::clamp(fftLines, 0, waterfallHeight);
+        std::vector<float> tempData((size_t)dataWidth);
+
+        // A rebuild restores a linear newest-to-oldest layout at row zero.
+        // New incoming frames then move only the circular head.
+        waterfallHead = 0;
+        for (int i = 0; i < count; i++) {
+            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth,
+                   &rawFFTs[((i + currentFFTLine) % waterfallHeight) * rawFFTSize],
+                   tempData.data());
+            for (int j = 0; j < dataWidth; j++) {
+                const float pixel = (std::clamp<float>(tempData[j], waterfallMin, waterfallMax)
+                                     - waterfallMin) / dataRange;
+                waterfallFb[(i * dataWidth) + j] =
+                    waterfallPallet[(int)(pixel * (WATERFALL_RESOLUTION - 1))];
             }
         }
-        delete[] tempData;
+
+        for (int i = count; i < waterfallHeight; i++) {
+            std::fill(waterfallFb + (i * dataWidth),
+                      waterfallFb + ((i + 1) * dataWidth),
+                      (uint32_t)255 << 24);
+        }
+
+        std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
+        waterfallDirtyRows.clear();
+        waterfallTextureFullUpdate = true;
         waterfallUpdate = true;
     }
 
@@ -843,19 +883,57 @@ namespace ImGui {
     }
 
     void WaterFall::updateWaterfallTexture() {
+        if (textureId == 0 || dataWidth <= 0 || waterfallHeight <= 0 || waterfallFb == NULL) {
+            return;
+        }
+
         std::lock_guard<std::mutex> lck(texMtx);
         glBindTexture(GL_TEXTURE_2D, textureId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        if (textureWidth != dataWidth || textureHeight != waterfallHeight) {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dataWidth, waterfallHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
+
+        const bool dimensionsChanged =
+            textureWidth != dataWidth || textureHeight != waterfallHeight;
+        if (dimensionsChanged) {
+            // Initial allocation or resize requires the complete image.
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dataWidth, waterfallHeight,
+                         0, GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
             textureWidth = dataWidth;
             textureHeight = waterfallHeight;
+            waterfallTextureFullUpdate = false;
+        }
+        else if (waterfallTextureFullUpdate) {
+            // View, palette and layout changes intentionally rebuild all rows.
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dataWidth, waterfallHeight,
+                            GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
+            waterfallTextureFullUpdate = false;
         }
         else {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dataWidth, waterfallHeight, GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
+            // Streaming updates are one row high. Merge adjacent dirty rows
+            // into contiguous uploads in case several FFT frames arrived
+            // between two UI frames.
+            std::sort(waterfallDirtyRows.begin(), waterfallDirtyRows.end());
+            size_t index = 0;
+            while (index < waterfallDirtyRows.size()) {
+                const int firstRow = waterfallDirtyRows[index];
+                if (firstRow < 0 || firstRow >= waterfallHeight) {
+                    ++index;
+                    continue;
+                }
+                int rowCount = 1;
+                while (index + (size_t)rowCount < waterfallDirtyRows.size()
+                       && waterfallDirtyRows[index + (size_t)rowCount] == firstRow + rowCount) {
+                    ++rowCount;
+                }
+                const uint32_t* rowData = waterfallFb + ((size_t)firstRow * dataWidth);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, firstRow, dataWidth, rowCount,
+                                GL_RGBA, GL_UNSIGNED_BYTE, (const uint8_t*)rowData);
+                index += (size_t)rowCount;
+            }
         }
+
+        std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
+        waterfallDirtyRows.clear();
+        glBindTexture(GL_TEXTURE_2D, 0);
     }
 
     void WaterFall::onPositionChange() {
@@ -924,6 +1002,8 @@ namespace ImGui {
             delete[] latestFFTHold;
         }
         latestFFTHold = new float[dataWidth];
+        fftTracePoints.resize((size_t)dataWidth);
+        fftHoldTracePoints.resize((size_t)dataWidth);
 
         // Reallocate smoothing buffer
         if (fftSmoothing) {
@@ -938,6 +1018,11 @@ namespace ImGui {
             delete[] waterfallFb;
             waterfallFb = new uint32_t[dataWidth * waterfallHeight];
             memset(waterfallFb, 0, dataWidth * waterfallHeight * sizeof(uint32_t));
+            waterfallHead = 0;
+            waterfallDirtyRows.clear();
+            waterfallDirtyRows.reserve((size_t)waterfallHeight);
+            waterfallRowDirty.assign((size_t)waterfallHeight, 0);
+            waterfallTextureFullUpdate = true;
         }
         for (int i = 0; i < dataWidth; i++) {
             latestFFT[i] = -1000.0f; // Hide everything
@@ -1102,16 +1187,38 @@ namespace ImGui {
         int drawDataStart = (((double)rawFFTSize / 2.0) * (offsetRatio + 1)) - (drawDataSize / 2);
 
         if (waterfallVisible) {
-            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, &rawFFTs[currentFFTLine * rawFFTSize], latestFFT);
-            memmove(&waterfallFb[dataWidth], waterfallFb, dataWidth * (waterfallHeight - 1) * sizeof(uint32_t));
-            float pixel;
-            float dataRange = waterfallMax - waterfallMin;
-            for (int j = 0; j < dataWidth; j++) {
-                pixel = (std::clamp<float>(latestFFT[j], waterfallMin, waterfallMax) - waterfallMin) / dataRange;
-                int id = (int)(pixel * (WATERFALL_RESOLUTION - 1));
-                waterfallFb[j] = waterfallPallet[id];
+            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth,
+                   &rawFFTs[currentFFTLine * rawFFTSize], latestFFT);
+
+            if (waterfallHeight > 0 && dataWidth > 0 && waterfallFb != NULL) {
+                waterfallHead = waterfall_ring_buffer::previousRow(waterfallHead, waterfallHeight);
+                uint32_t* newestRow = waterfallFb + ((size_t)waterfallHead * dataWidth);
+                const float dataRange = waterfallMax - waterfallMin;
+                for (int j = 0; j < dataWidth; j++) {
+                    const float pixel = (std::clamp<float>(latestFFT[j], waterfallMin, waterfallMax)
+                                         - waterfallMin) / dataRange;
+                    const int id = (int)(pixel * (WATERFALL_RESOLUTION - 1));
+                    newestRow[j] = waterfallPallet[id];
+                }
+
+                // A pending full rebuild already covers all pixels. Otherwise
+                // remember each changed row once until the UI uploads it.
+                if (!waterfallTextureFullUpdate && !waterfallRebuildPending) {
+                    if ((size_t)waterfallHead < waterfallRowDirty.size()) {
+                        if (!waterfallRowDirty[waterfallHead]) {
+                            waterfallRowDirty[waterfallHead] = 1;
+                            waterfallDirtyRows.push_back(waterfallHead);
+                        }
+                    }
+                    else {
+                        // Recover safely if layout and dirty-row storage differ.
+                        waterfallTextureFullUpdate = true;
+                        waterfallDirtyRows.clear();
+                        std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
+                    }
+                }
+                waterfallUpdate = true;
             }
-            waterfallUpdate = true;
         }
         else {
             doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, rawFFTs, latestFFT);
