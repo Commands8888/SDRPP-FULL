@@ -17,7 +17,8 @@ inline const char* categoryForType(const std::string& type) {
 }
 
 inline double defaultTuneFrequency(double start, double end, double defFreq) {
-    return (defFreq > 0.0) ? defFreq : std::round((start + end) / 2000.0) * 1000.0;
+    if (defFreq >= start && defFreq <= end) { return defFreq; }
+    return std::round((start + end) / 2000.0) * 1000.0;
 }
 
 inline bool isWithinTuningRange(double frequency, bool rangeLimited,
