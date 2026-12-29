@@ -181,7 +181,7 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["bandColors"]["marine"] = "#00FFFFFF";
     defConfig["bandColors"]["military"] = "#FFFF00FF";
     defConfig["bandMemory"] = json::object();
-    defConfig["bandPlan"] = "General";
+    defConfig["bandPlan"] = "Geral";
     defConfig["bandPlanEnabled"] = true;
     defConfig["bandPlanPos"] = 0;
     defConfig["centerTuning"] = false;
