@@ -18,7 +18,7 @@ if [[ ! -f "$build/libsdrpp_full_core.so" ]]; then
     exit 1
 fi
 
-c++ -std=c++17 -O2 -I"$glfw_include" \
+c++ -std=c++17 -O2 -I"$glfw_include" -I"$repo_root/core/backends/glfw" \
     "$repo_root/tests/window_system_integration.cpp" \
     -L"$build" -lsdrpp_full_core -lvolk -pthread \
     -Wl,-rpath,"$build" -o "$binary"
