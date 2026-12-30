@@ -1,4 +1,5 @@
 #include <GLFW/glfw3.h>
+#include "wayland_output_monitor.h"
 
 #include <chrono>
 #include <cstring>
@@ -85,6 +86,21 @@ int main(int argc, char** argv) {
     glfwMakeContextCurrent(window);
     glfwSwapInterval(0);
     glfwPollEvents();
+
+    if (expectWayland) {
+        GLFWmonitor* surfaceMonitor = nullptr;
+        const bool surfaceEnteredOutput = waitUntil([&]() {
+            surfaceMonitor = glfwGetWaylandWindowOutputMonitor(window);
+            return surfaceMonitor != nullptr;
+        });
+        ok &= expect(surfaceEnteredOutput, "Wayland surface reports the output it entered");
+
+        bool surfaceMonitorIsConnected = false;
+        for (int i = 0; i < monitorCount; ++i) {
+            surfaceMonitorIsConnected = surfaceMonitorIsConnected || monitors[i] == surfaceMonitor;
+        }
+        ok &= expect(surfaceMonitorIsConnected, "Wayland surface output resolves to a connected GLFW monitor");
+    }
 
     ok &= expect(glfwGetWindowAttrib(window, GLFW_DECORATED) == GLFW_TRUE, "decorated window hint is retained");
     ok &= expect(glfwGetWindowAttrib(window, GLFW_RESIZABLE) == GLFW_TRUE, "resizable window hint is retained");
