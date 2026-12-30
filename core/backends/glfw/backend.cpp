@@ -258,7 +258,8 @@ namespace backend {
 
     static bool supportsProgrammaticCursorWarp() {
 #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
-        return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
+        const int platform = glfwGetPlatform();
+        return platform != GLFW_PLATFORM_WAYLAND && platform != GLFW_PLATFORM_NULL;
 #else
         return true;
 #endif
