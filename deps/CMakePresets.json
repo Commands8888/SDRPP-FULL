@@ -176,7 +176,8 @@
             },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "SDRPP_DEP_PROFILE": "portable"
+                "SDRPP_DEP_PROFILE": "portable",
+                "SDRPP_DEP_FORCE_SYSTEM": ""
             }
         }
     ]

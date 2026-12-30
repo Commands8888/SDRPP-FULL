@@ -20,7 +20,7 @@ if readelf -d "$core" | grep -Eq 'NEEDED.*libglfw(3)?\.so'; then
     exit 1
 fi
 
-shared_glfw=$(find "$root/usr" -type f \( -name 'libglfw.so*' -o -name 'libglfw3.so*' \) -print -quit)
+shared_glfw=$(find "$root/usr" \( -name 'libglfw.so*' -o -name 'libglfw3.so*' \) -print -quit)
 if [ -n "$shared_glfw" ]; then
     echo "ERROR: unexpected shared GLFW library was packaged: $shared_glfw" >&2
     exit 1

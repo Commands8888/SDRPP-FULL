@@ -17,7 +17,7 @@ for runtime_package in libegl1 libglx0 libwayland-client0 libwayland-cursor0 lib
 done
 
 recommends=$(dpkg-deb -f "$package" Recommends)
-for optional_package in libdecor-0-0 libxcursor1 libxi6 libxinerama1 libxrandr2 libxext6 libxrender1; do
+for optional_package in libdecor-0-0 libxcursor1 libxi6 libxinerama1 libxrandr2 libxext6 libxrender1 libx11-xcb1 libxxf86vm1; do
     if ! grep -Eq "(^|[,[:space:]])${optional_package}([,[:space:]]|$)" <<< "$recommends"; then
         echo "ERROR: Debian package is missing recommended desktop integration package: ${optional_package}" >&2
         exit 1
