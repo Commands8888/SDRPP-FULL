@@ -100,12 +100,21 @@ int main(int argc, char** argv) {
         return width == 720 && height == 480;
     }), "window resize request is applied");
 
-    constexpr const char* clipboardText = "SDRPP-FULL native clipboard integration";
-    glfwSetClipboardString(window, clipboardText);
-    ok &= expect(waitUntil([&]() {
-        const char* value = glfwGetClipboardString(window);
-        return value && std::strcmp(value, clipboardText) == 0;
-    }), "clipboard text can be written and read through GLFW");
+    if (!expectWayland) {
+        // X11 selection ownership is synchronous enough for this headless
+        // test. Wayland clipboard ownership requires a compositor-issued
+        // input serial; Weston headless has no physical input device, so
+        // clipboard is validated only in interactive Wayland desktop runs.
+        constexpr const char* clipboardText = "SDRPP-FULL native clipboard integration";
+        glfwSetClipboardString(window, clipboardText);
+        ok &= expect(waitUntil([&]() {
+            const char* value = glfwGetClipboardString(window);
+            return value && std::strcmp(value, clipboardText) == 0;
+        }), "X11 clipboard text can be written and read through GLFW");
+    }
+    else {
+        std::cout << "SKIP: Wayland clipboard requires a live input serial; headless compositor has no physical input\n";
+    }
 
     glfwMaximizeWindow(window);
     ok &= expect(waitUntil([&]() {
