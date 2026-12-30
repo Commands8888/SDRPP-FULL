@@ -1,4 +1,5 @@
 #include <gui/menus/source.h>
+#include <gui/menus/source_offset_policy.h>
 #include <utility>
 #include <imgui.h>
 #include <gui/gui.h>
@@ -27,6 +28,7 @@ namespace sourcemenu {
     double manualOffset = 0.0;
     std::string selectedOffset;
     double effectiveOffset = 0.0;
+    bool offsetModeLocked = false;
     OptionList<std::string, double> offsets;
     std::map<std::string, double> namedOffsets;
 
@@ -43,6 +45,29 @@ namespace sourcemenu {
         OFFSET_ID_MANUAL,
         OFFSET_ID_CUSTOM_BASE
     };
+
+    void setOffsetModeLocked(bool locked) {
+        const bool needsNormalization = locked &&
+            (!offsetModeLocked || offsetId != OFFSET_ID_NONE ||
+             selectedOffset != "None" || effectiveOffset != 0.0);
+        offsetModeLocked = locked;
+        if (!needsNormalization) { return; }
+
+        // Direct RTL2832U sampling receives the selected HF frequency directly.
+        // Clear both the live mapping and the persisted converter preset so a
+        // disconnected upconverter cannot leave a stale IF translation behind.
+        offsetId = OFFSET_ID_NONE;
+        selectedOffset = "None";
+        effectiveOffset = 0.0;
+        sigpath::sourceManager.setTuningOffset(0.0);
+
+        core::configManager.acquire();
+        auto& conf = core::configManager.conf;
+        const bool changed = !conf.contains("selectedOffset") ||
+            !conf["selectedOffset"].is_string() || conf["selectedOffset"] != "None";
+        conf["selectedOffset"] = "None";
+        core::configManager.release(changed);
+    }
 
     void updateOffset() {
         // Compute the effective offset
@@ -63,6 +88,10 @@ namespace sourcemenu {
     }
 
     void selectOffsetById(int id) {
+        // Direct sampling has no external frequency converter; do not allow a
+        // saved or manually selected converter offset to shift the HF dial.
+        if (offsetModeLocked) { id = OFFSET_ID_NONE; }
+
         // Update the offset mode
         offsetId = id;
         selectedOffset = offsets.name(id);
@@ -145,11 +174,7 @@ namespace sourcemenu {
         bool configChanged = false;
 
         // Keep the converter presets available and migrate their legacy labels.
-        // The negative values compensate for the positive IF shift of each upconverter.
-        const std::pair<const char*, double> converterPresets[] = {
-            { "SpyVerter R2", -120000000.0 },
-            { "Nooelec Ham-It-Up", -125000000.0 }
-        };
+        // In SDR++ an upconverter's positive IF shift is added to the dial frequency.
         const std::pair<const char*, const char*> legacyNames[] = {
             { "Spyverter", "SpyVerter R2" },
             { "SpyVerter", "SpyVerter R2" },
@@ -168,7 +193,7 @@ namespace sourcemenu {
             }
         }
 
-        for (const auto& [name, offset] : converterPresets) {
+        for (const auto& [name, offset] : CONVERTER_OFFSET_PRESETS) {
             if (!offsetConfig.contains(name) || !offsetConfig[name].is_number()
                 || offsetConfig[name].get<double>() != offset) {
                 offsetConfig[name] = offset;
@@ -352,11 +377,16 @@ namespace sourcemenu {
 
         ImGui::LeftLabel("Offset mode");
         ImGui::SetNextItemWidth(itemWidth - ImGui::GetCursorPosX() - 2.0f*(lineHeight + 1.5f*spacing));
+        if (offsetModeLocked) { ImGui::BeginDisabled(); }
         if (ImGui::Combo("##_sdrpp_offset", &offsetId, offsets.txt)) {
             selectOffsetById(offsetId);
             core::configManager.acquire();
             core::configManager.conf["selectedOffset"] = offsets.key(offsetId);
             core::configManager.release(true);
+        }
+        if (offsetModeLocked) {
+            ImGui::EndDisabled();
+            ImGui::TextDisabled("Converter offset is disabled during RTL-SDR Direct Sampling.");
         }
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() - spacing);

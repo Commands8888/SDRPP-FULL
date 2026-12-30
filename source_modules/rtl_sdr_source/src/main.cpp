@@ -1,6 +1,8 @@
 #include <utils/flog.h>
 #include <module.h>
 #include <gui/gui.h>
+#include <gui/menus/source.h>
+#include "rtl_sdr_tuning_policy.h"
 #include <signal_path/signal_path.h>
 #include <core.h>
 #include <gui/style.h>
@@ -164,6 +166,7 @@ public:
         }
         selectedDevName.clear();
         devId = 0;
+        directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED;
     }
 
     void selectByName(std::string name) {
@@ -204,12 +207,15 @@ public:
         gainList = std::vector<int>(gains, gains + n);
         std::sort(gainList.begin(), gainList.end());
 
-        bool created = false;
+        bool configChanged = false;
         config.acquire();
         if (!config.conf["devices"].contains(selectedDevName)) {
-            created = true;
+            configChanged = true;
             config.conf["devices"][selectedDevName]["sampleRate"] = 2400000.0;
-            config.conf["devices"][selectedDevName]["directSampling"] = directSamplingMode;
+            // A newly discovered RTL dongle must start in tuner mode; never
+            // inherit Direct Sampling from the previously selected device.
+            config.conf["devices"][selectedDevName]["directSampling"] =
+                rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED;
             config.conf["devices"][selectedDevName]["ppm"] = 0;
             config.conf["devices"][selectedDevName]["biasT"] = biasT;
             config.conf["devices"][selectedDevName]["offsetTuning"] = offsetTuning;
@@ -231,7 +237,15 @@ public:
         }
 
         if (config.conf["devices"][selectedDevName].contains("directSampling")) {
-            directSamplingMode = config.conf["devices"][selectedDevName]["directSampling"];
+            const auto& savedMode = config.conf["devices"][selectedDevName]["directSampling"];
+            const int requestedMode = savedMode.is_number_integer()
+                ? savedMode.get<int>()
+                : rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED;
+            directSamplingMode = rtl_sdr_tuning_policy::normalizeDirectSamplingMode(requestedMode);
+            if (!savedMode.is_number_integer() || requestedMode != directSamplingMode) {
+                config.conf["devices"][selectedDevName]["directSampling"] = directSamplingMode;
+                configChanged = true;
+            }
         }
 
         if (config.conf["devices"][selectedDevName].contains("ppm")) {
@@ -261,7 +275,7 @@ public:
         if (gainId >= gainList.size()) { gainId = gainList.size() - 1; }
         updateGainTxt();
 
-        config.release(created);
+        config.release(configChanged);
 
         rtlsdr_close(openDev);
     }
@@ -303,9 +317,55 @@ private:
         return std::string(buf);
     }
 
+    bool applyDirectSamplingMode(int requestedMode, bool configureHardware) {
+        const int mode = rtl_sdr_tuning_policy::normalizeDirectSamplingMode(requestedMode);
+
+        if (configureHardware) {
+            const int result = rtlsdr_set_direct_sampling(openDev, mode);
+            if (result < 0) {
+                flog::error("Could not set RTL-SDR Direct Sampling mode {0}: {1}", mode, result);
+                return false;
+            }
+
+            const bool enableOffsetTuning =
+                rtl_sdr_tuning_policy::offsetTuningEnabled(mode, offsetTuning);
+            const int offsetResult = rtlsdr_set_offset_tuning(openDev, enableOffsetTuning);
+            if (offsetResult < 0) {
+                flog::warn("Could not set RTL-SDR Offset Tuning to {0}: {1}",
+                           enableOffsetTuning, offsetResult);
+            }
+
+            // Re-enable tuner controls only after leaving direct ADC sampling.
+            if (mode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED && running) {
+                rtlsdr_set_agc_mode(openDev, rtlAgc);
+                if (tunerAgc) {
+                    rtlsdr_set_tuner_gain_mode(openDev, 0);
+                }
+                else {
+                    rtlsdr_set_tuner_gain_mode(openDev, 1);
+                    if (!gainList.empty() && gainId >= 0 && gainId < (int)gainList.size()) {
+                        rtlsdr_set_tuner_gain(openDev, gainList[gainId]);
+                    }
+                }
+            }
+        }
+
+        directSamplingMode = mode;
+        sourcemenu::setOffsetModeLocked(rtl_sdr_tuning_policy::usesDirectSampling(mode));
+
+        // A mode switch changes the RTL2832U signal path. Re-apply the current
+        // hardware frequency after the driver has reconfigured the ADC/tuner.
+        if (configureHardware && running) {
+            tune(freq, this);
+        }
+        return true;
+    }
+
     static void menuSelected(void* ctx) {
         RTLSDRSourceModule* _this = (RTLSDRSourceModule*)ctx;
         core::setInputSampleRate(_this->sampleRate);
+        sourcemenu::setOffsetModeLocked(
+            rtl_sdr_tuning_policy::usesDirectSampling(_this->directSamplingMode));
         // Keep the selector open down to 0 Hz so VLF frequencies can be entered.
         // The usable reception range still depends on the connected RTL-SDR frontend.
         sigpath::sourceManager.setTuningLimits(0.0, 1750000000.0); // 0 Hz - 1.75 GHz
@@ -314,6 +374,7 @@ private:
 
     static void menuDeselected(void* ctx) {
         RTLSDRSourceModule* _this = (RTLSDRSourceModule*)ctx;
+        sourcemenu::setOffsetModeLocked(false);
         sigpath::sourceManager.clearTuningLimits();
         flog::info("RTLSDRSourceModule '{0}': Menu Deselect!", _this->name);
     }
@@ -350,21 +411,32 @@ private:
         flog::info("RTL-SDR Sample Rate: {0}", _this->sampleRate);
 
         rtlsdr_set_sample_rate(_this->openDev, _this->sampleRate);
-        rtlsdr_set_center_freq(_this->openDev, _this->freq);
         rtlsdr_set_freq_correction(_this->openDev, _this->ppm);
+        if (!_this->applyDirectSamplingMode(_this->directSamplingMode, true)) {
+            flog::error("RTL-SDR startup aborted because Direct Sampling could not be configured");
+            rtlsdr_close(_this->openDev);
+            _this->openDev = nullptr;
+#ifdef __ANDROID__
+            _this->androidUsbHandle.reset();
+#endif
+            return;
+        }
+        rtlsdr_set_center_freq(_this->openDev, _this->freq);
         rtlsdr_set_tuner_bandwidth(_this->openDev, 0);
-        rtlsdr_set_direct_sampling(_this->openDev, _this->directSamplingMode);
         rtlsdr_set_bias_tee(_this->openDev, _this->biasT);
         rtlsdr_set_agc_mode(_this->openDev, _this->rtlAgc);
-        rtlsdr_set_tuner_gain(_this->openDev, _this->gainList[_this->gainId]);
-        if (_this->tunerAgc) {
-            rtlsdr_set_tuner_gain_mode(_this->openDev, 0);
+        if (!rtl_sdr_tuning_policy::usesDirectSampling(_this->directSamplingMode)) {
+            if (_this->tunerAgc) {
+                rtlsdr_set_tuner_gain_mode(_this->openDev, 0);
+            }
+            else {
+                rtlsdr_set_tuner_gain_mode(_this->openDev, 1);
+                if (!_this->gainList.empty() && _this->gainId >= 0 &&
+                    _this->gainId < (int)_this->gainList.size()) {
+                    rtlsdr_set_tuner_gain(_this->openDev, _this->gainList[_this->gainId]);
+                }
+            }
         }
-        else {
-            rtlsdr_set_tuner_gain_mode(_this->openDev, 1);
-            rtlsdr_set_tuner_gain(_this->openDev, _this->gainList[_this->gainId]);
-        }
-        rtlsdr_set_offset_tuning(_this->openDev, _this->offsetTuning);
 
         _this->asyncCount = (int)roundf(_this->sampleRate / (200 * 512)) * 512;
 
@@ -413,6 +485,8 @@ private:
 
     static void menuHandler(void* ctx) {
         RTLSDRSourceModule* _this = (RTLSDRSourceModule*)ctx;
+        sourcemenu::setOffsetModeLocked(
+            rtl_sdr_tuning_policy::usesDirectSampling(_this->directSamplingMode));
 
 #ifdef __ANDROID__
         _this->refreshAndroidSelectionIfNeeded();
@@ -422,6 +496,8 @@ private:
         SmGui::ForceSync();
         if (SmGui::Combo(CONCAT("##_rtlsdr_dev_sel_", _this->name), &_this->devId, _this->devListTxt.c_str())) {
             _this->selectById(_this->devId);
+            sourcemenu::setOffsetModeLocked(
+                rtl_sdr_tuning_policy::usesDirectSampling(_this->directSamplingMode));
             core::setInputSampleRate(_this->sampleRate);
             if (_this->selectedDevName != "") {
                 config.acquire();
@@ -449,6 +525,8 @@ private:
 #else
             _this->refresh();
             _this->selectByName(_this->selectedDevName);
+            sourcemenu::setOffsetModeLocked(
+                rtl_sdr_tuning_policy::usesDirectSampling(_this->directSamplingMode));
             core::setInputSampleRate(_this->sampleRate);
 #endif
         }
@@ -458,25 +536,17 @@ private:
         // Rest of rtlsdr config here
         SmGui::LeftLabel("Direct Sampling");
         SmGui::FillWidth();
+        const int previousDirectSamplingMode = _this->directSamplingMode;
         if (SmGui::Combo(CONCAT("##_rtlsdr_ds_", _this->name), &_this->directSamplingMode, directSamplingModesTxt)) {
-            if (_this->running) {
-                rtlsdr_set_direct_sampling(_this->openDev, _this->directSamplingMode);
-
-                // Update gains (fix for librtlsdr bug)
-                if (_this->directSamplingMode == false) {
-                    rtlsdr_set_agc_mode(_this->openDev, _this->rtlAgc);
-                    if (_this->tunerAgc) {
-                        rtlsdr_set_tuner_gain_mode(_this->openDev, 0);
-                    }
-                    else {
-                        rtlsdr_set_tuner_gain_mode(_this->openDev, 1);
-                        rtlsdr_set_tuner_gain(_this->openDev, _this->gainList[_this->gainId]);
-                    }
-                }
+            const int requestedMode =
+                rtl_sdr_tuning_policy::normalizeDirectSamplingMode(_this->directSamplingMode);
+            if (!_this->applyDirectSamplingMode(requestedMode, _this->running)) {
+                _this->directSamplingMode = previousDirectSamplingMode;
             }
-            if (_this->selectedDevName != "") {
+            else if (_this->selectedDevName != "") {
                 config.acquire();
-                config.conf["devices"][_this->selectedDevName]["directSampling"] = _this->directSamplingMode;
+                config.conf["devices"][_this->selectedDevName]["directSampling"] =
+                    _this->directSamplingMode;
                 config.release(true);
             }
         }
@@ -542,9 +612,15 @@ private:
             }
         }
 
+        const bool directSamplingActive =
+            rtl_sdr_tuning_policy::usesDirectSampling(_this->directSamplingMode);
+        if (directSamplingActive) { SmGui::BeginDisabled(); }
         if (SmGui::Checkbox(CONCAT("Offset Tuning##_rtlsdr_rtl_ofs_", _this->name), &_this->offsetTuning)) {
             if (_this->running) {
-                rtlsdr_set_offset_tuning(_this->openDev, _this->offsetTuning);
+                const bool hardwareOffsetTuning =
+                    rtl_sdr_tuning_policy::offsetTuningEnabled(
+                        _this->directSamplingMode, _this->offsetTuning);
+                rtlsdr_set_offset_tuning(_this->openDev, hardwareOffsetTuning);
             }
             if (_this->selectedDevName != "") {
                 config.acquire();
@@ -552,6 +628,7 @@ private:
                 config.release(true);
             }
         }
+        if (directSamplingActive) { SmGui::EndDisabled(); }
 
         if (SmGui::Checkbox(CONCAT("RTL AGC##_rtlsdr_rtl_agc_", _this->name), &_this->rtlAgc)) {
             if (_this->running) {
@@ -629,7 +706,7 @@ private:
     bool tunerAgc = false;
     bool offsetTuning = false;
 
-    int directSamplingMode = 0;
+    int directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED;
 
     // Handler stuff
     int asyncCount = 0;
