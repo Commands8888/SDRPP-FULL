@@ -72,12 +72,9 @@ expected_platform='GLFW platform selected: X11'
 if [ "$display_backend" = wayland ]; then expected_platform='GLFW platform selected: Wayland'; fi
 expected='OK: GUI RadioModule all 110 directed pairs'
 if [ "$variant" = continuity ]; then expected='OK: GUI continuity checked nine analog modes'; fi
-expected_scale=""
-if [ -n "${SDRPP_EXPECT_CONTENT_SCALE:-}" ]; then
-    expected_scale="UI scale: detected=${SDRPP_EXPECT_CONTENT_SCALE}"
-fi
+expected_scale="${SDRPP_EXPECT_CONTENT_SCALE:-}"
 if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log" ||
-   { [ -n "$expected_scale" ] && ! grep -qF "$expected_scale" "$tmp/gui.log"; }; then
+   { [ -n "$expected_scale" ] && ! grep -Eq "UI scale: detected=${expected_scale}|Scale: .*\\(detected=${expected_scale}," "$tmp/gui.log"; }; then
     tail -n 90 "$tmp/gui.log" >&2
     if { [ "$status" -eq 139 ] || [ "$status" -eq 134 ]; } && command -v gdb >/dev/null; then
         if [ "$display_backend" = wayland ]; then
