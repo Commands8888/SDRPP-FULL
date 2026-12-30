@@ -13,10 +13,9 @@
 #include <stb_image.h>
 #include <stb_image_resize.h>
 
-// Window identity hints. The AppImage is built against old GLFW 3.3 headers
-// (Ubuntu focal) but runs against whatever libglfw the host provides, so the
-// 3.4-only Wayland hint must be defined here and enabled by a runtime version
-// check instead of a compile-time one.
+// Compatibility definitions for window identity hints introduced in GLFW
+// 3.4. Linux release packages bundle GLFW 3.5.1; the runtime version check
+// below also keeps older downstream system-GLFW builds safe.
 #ifndef GLFW_WAYLAND_APP_ID
 #define GLFW_WAYLAND_APP_ID 0x00026001
 #endif
@@ -173,8 +172,8 @@ namespace backend {
         core::configManager.release();
         float userScaleFactor = common::configUserScaleFactor();
 
-        // Keep GLFW's automatic platform selection: native Wayland is preferred
-        // when available in the current session, with X11 retained as fallback.
+        // Keep GLFW's automatic platform selection so the current session
+        // determines whether native Wayland or X11 is the usable backend.
         glfwSetErrorCallback(glfw_error_callback);
 #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
         glfwInitHint(GLFW_PLATFORM, GLFW_ANY_PLATFORM);
