@@ -60,16 +60,14 @@ int main(int argc, char** argv) {
     bool ok = true;
 #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
     const int platform = glfwGetPlatform();
-    ok &= expect(platform == (expectWayland ? GLFW_PLATFORM_WAYLAND : GLFW_PLATFORM_X11),
-        "GLFW selected the requested native display backend");
+    ok &= expect(platform == (expectWayland ? GLFW_PLATFORM_WAYLAND : GLFW_PLATFORM_X11), "GLFW selected the requested native display backend");
 #else
     ok &= expect(false, "GLFW 3.4+ platform identification is available");
 #endif
 
     int monitorCount = 0;
     GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
-    ok &= expect(monitors != nullptr && monitorCount > 0,
-        "at least one display output is enumerated");
+    ok &= expect(monitors != nullptr && monitorCount > 0, "at least one display output is enumerated");
     if (!monitors || monitorCount <= 0) {
         glfwTerminate();
         return 1;
@@ -88,17 +86,16 @@ int main(int argc, char** argv) {
     glfwSwapInterval(0);
     glfwPollEvents();
 
-    ok &= expect(glfwGetWindowAttrib(window, GLFW_DECORATED) == GLFW_TRUE,
-        "decorated window hint is retained");
-    ok &= expect(glfwGetWindowAttrib(window, GLFW_RESIZABLE) == GLFW_TRUE,
-        "resizable window hint is retained");
+    ok &= expect(glfwGetWindowAttrib(window, GLFW_DECORATED) == GLFW_TRUE, "decorated window hint is retained");
+    ok &= expect(glfwGetWindowAttrib(window, GLFW_RESIZABLE) == GLFW_TRUE, "resizable window hint is retained");
 
     glfwSetWindowSize(window, 720, 480);
-    ok &= expect(waitUntil([&]() {
+    const auto hasRequestedSize = [&]() {
         int width = 0, height = 0;
         glfwGetWindowSize(window, &width, &height);
         return width == 720 && height == 480;
-    }), "window resize request is applied");
+    };
+    ok &= expect(waitUntil(hasRequestedSize), "window resize request is applied");
 
     if (!expectWayland) {
         // X11 selection ownership is synchronous enough for this headless
@@ -107,24 +104,23 @@ int main(int argc, char** argv) {
         // clipboard is validated only in interactive Wayland desktop runs.
         constexpr const char* clipboardText = "SDRPP-FULL native clipboard integration";
         glfwSetClipboardString(window, clipboardText);
-        ok &= expect(waitUntil([&]() {
+        const auto hasClipboardText = [&]() {
             const char* value = glfwGetClipboardString(window);
             return value && std::strcmp(value, clipboardText) == 0;
-        }), "X11 clipboard text can be written and read through GLFW");
+        };
+        ok &= expect(waitUntil(hasClipboardText), "X11 clipboard text can be written and read through GLFW");
     }
     else {
         std::cout << "SKIP: Wayland clipboard requires a live input serial; headless compositor has no physical input\n";
     }
 
     glfwMaximizeWindow(window);
-    ok &= expect(waitUntil([&]() {
-        return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE;
-    }), "window manager/compositor applies maximize state");
+    const auto isMaximized = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE; };
+    ok &= expect(waitUntil(isMaximized), "window manager/compositor applies maximize state");
 
     glfwRestoreWindow(window);
-    ok &= expect(waitUntil([&]() {
-        return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_FALSE;
-    }), "window manager/compositor restores windowed state");
+    const auto isRestored = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_FALSE; };
+    ok &= expect(waitUntil(isRestored), "window manager/compositor restores windowed state");
 
     for (int i = 0; i < monitorCount; ++i) {
         const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
@@ -133,22 +129,18 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        glfwSetWindowMonitor(window, monitors[i], 0, 0,
-            mode->width, mode->height, GLFW_DONT_CARE);
-        const bool entered = waitUntil([&]() {
-            return glfwGetWindowMonitor(window) == monitors[i];
-        });
+        glfwSetWindowMonitor(window, monitors[i], 0, 0, mode->width, mode->height, GLFW_DONT_CARE);
+        const auto isFullscreen = [&]() { return glfwGetWindowMonitor(window) == monitors[i]; };
+        const bool entered = waitUntil(isFullscreen);
         ok &= expect(entered, "fullscreen transition targets an enumerated monitor");
 
         glfwSetWindowMonitor(window, nullptr, 80, 80, 720, 480, GLFW_DONT_CARE);
-        const bool restored = waitUntil([&]() {
-            return glfwGetWindowMonitor(window) == nullptr;
-        });
+        const auto isWindowed = [&]() { return glfwGetWindowMonitor(window) == nullptr; };
+        const bool restored = waitUntil(isWindowed);
         ok &= expect(restored, "fullscreen exit returns to windowed mode");
     }
 
-    ok &= expect(unexpectedError == GLFW_NO_ERROR,
-        "window, clipboard, maximize and fullscreen operations produced no GLFW errors");
+    ok &= expect(unexpectedError == GLFW_NO_ERROR, "window, clipboard, maximize and fullscreen operations produced no GLFW errors");
 
     glfwDestroyWindow(window);
     glfwTerminate();
