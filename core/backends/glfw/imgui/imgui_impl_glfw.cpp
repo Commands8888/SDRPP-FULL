@@ -426,7 +426,8 @@ static bool ImGui_ImplGlfw_PlatformSupportsSetMousePos()
 {
 #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
     // Native Wayland cannot warp the pointer except while using disabled mode.
-    return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
+    const int platform = glfwGetPlatform();
+    return platform != GLFW_PLATFORM_WAYLAND && platform != GLFW_PLATFORM_NULL;
 #else
     return true;
 #endif
