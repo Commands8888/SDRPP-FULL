@@ -5,6 +5,9 @@
 #include "imgui_impl_opengl3.h"
 #include <GLFW/glfw3.h>
 #include "monitor_selection.h"
+#if defined(__linux__)
+#include "wayland_output_monitor.h"
+#endif
 #include <utils/flog.h>
 #include <utils/opengl_include_code.h>
 #include <version.h>
@@ -183,17 +186,32 @@ namespace backend {
 
         int selectedIndex = primaryIndex;
         if (isWaylandPlatform()) {
-            float windowScaleX = 1.0f, windowScaleY = 1.0f;
-            glfwGetWindowContentScale(window, &windowScaleX, &windowScaleY);
-            std::vector<monitor_selection::Scale> monitorScales;
-            monitorScales.reserve(static_cast<std::size_t>(monitorCount));
-            for (int i = 0; i < monitorCount; ++i) {
-                float scaleX = 1.0f, scaleY = 1.0f;
-                glfwGetMonitorContentScale(monitors[i], &scaleX, &scaleY);
-                monitorScales.push_back({scaleX, scaleY});
+            bool selectedBySurfaceOutput = false;
+#if defined(__linux__)
+            GLFWmonitor* surfaceOutput = glfwGetWaylandWindowOutputMonitor(window);
+            if (surfaceOutput) {
+                for (int i = 0; i < monitorCount; ++i) {
+                    if (monitors[i] == surfaceOutput) {
+                        selectedIndex = i;
+                        selectedBySurfaceOutput = true;
+                        break;
+                    }
+                }
             }
-            selectedIndex = monitor_selection::selectByScale(
-                windowScaleX, windowScaleY, monitorScales, primaryIndex);
+#endif
+            if (!selectedBySurfaceOutput) {
+                float windowScaleX = 1.0f, windowScaleY = 1.0f;
+                glfwGetWindowContentScale(window, &windowScaleX, &windowScaleY);
+                std::vector<monitor_selection::Scale> monitorScales;
+                monitorScales.reserve(static_cast<std::size_t>(monitorCount));
+                for (int i = 0; i < monitorCount; ++i) {
+                    float scaleX = 1.0f, scaleY = 1.0f;
+                    glfwGetMonitorContentScale(monitors[i], &scaleX, &scaleY);
+                    monitorScales.push_back({scaleX, scaleY});
+                }
+                selectedIndex = monitor_selection::selectByScale(
+                    windowScaleX, windowScaleY, monitorScales, primaryIndex);
+            }
         }
         else {
             int windowX = 0, windowY = 0, windowWidth = 0, windowHeight = 0;
