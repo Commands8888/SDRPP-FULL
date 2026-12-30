@@ -171,7 +171,7 @@ namespace backend {
         if (const char* overrideValue = std::getenv("SDRPP_FULLSCREEN_MONITOR")) {
             char* end = nullptr;
             const long requestedIndex = std::strtol(overrideValue, &end, 10);
-            if (end != overrideValue && *end == '\\0' &&
+            if (end != overrideValue && *end == '\0' &&
                 requestedIndex >= 0 && requestedIndex < monitorCount) {
                 const int index = static_cast<int>(requestedIndex);
                 flog::info("Fullscreen target monitor overridden: {0} ({1})",
