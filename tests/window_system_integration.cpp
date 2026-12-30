@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
             XFree(protocols);
         }
         ok &= expect(hasDeleteWindowProtocol, "X11 window registers ICCCM WM_DELETE_WINDOW");
-        const auto hasOpenboxFrame = [&]() { return x11WindowHasFrameExtents(x11Display, x11Window); };
+        const auto hasOpenboxFrame = [&]() { return x11Display && x11Window && x11WindowHasFrameExtents(x11Display, x11Window); };
         ok &= expect(waitUntil(hasOpenboxFrame), "Openbox publishes non-zero EWMH frame extents for decorated window");
     }
 
@@ -238,7 +238,7 @@ int main(int argc, char** argv) {
         glfwSetWindowMonitor(window, monitors[i], 0, 0, mode->width, mode->height, GLFW_DONT_CARE);
         const auto isFullscreen = [&]() {
             return glfwGetWindowMonitor(window) == monitors[i] &&
-                (expectWayland || x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN"));
+                (expectWayland || (x11Display && x11Window && x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN")));
         };
         const bool entered = waitUntil(isFullscreen);
         ok &= expect(entered, "fullscreen transition targets an enumerated monitor and publishes EWMH state");
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
         glfwSetWindowMonitor(window, nullptr, 80, 80, 720, 480, GLFW_DONT_CARE);
         const auto isWindowed = [&]() {
             return glfwGetWindowMonitor(window) == nullptr &&
-                (expectWayland || !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN"));
+                (expectWayland || (x11Display && x11Window && !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN")));
         };
         const bool restored = waitUntil(isWindowed);
         ok &= expect(restored, "fullscreen exit returns to windowed mode");
