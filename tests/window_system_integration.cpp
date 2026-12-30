@@ -7,36 +7,36 @@
 #include <thread>
 
 namespace {
-int unexpectedError = GLFW_NO_ERROR;
+    int unexpectedError = GLFW_NO_ERROR;
 
-void errorCallback(int code, const char* description) {
-    unexpectedError = code;
-    std::cerr << "GLFW error " << code << ": "
-              << (description ? description : "(no description)") << '\n';
-}
+    void errorCallback(int code, const char* description) {
+        unexpectedError = code;
+        std::cerr << "GLFW error " << code << ": "
+                  << (description ? description : "(no description)") << '\n';
+    }
 
-bool waitUntil(const std::function<bool()>& predicate, int timeoutMs = 2500) {
-    const auto deadline = std::chrono::steady_clock::now() +
-        std::chrono::milliseconds(timeoutMs);
-    while (std::chrono::steady_clock::now() < deadline) {
-        glfwPollEvents();
-        if (predicate()) {
-            return true;
+    bool waitUntil(const std::function<bool()>& predicate, int timeoutMs = 2500) {
+        const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(timeoutMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            glfwPollEvents();
+            if (predicate()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        glfwPollEvents();
+        return predicate();
     }
-    glfwPollEvents();
-    return predicate();
-}
 
-bool expect(bool condition, const char* message) {
-    if (!condition) {
-        std::cerr << "ERROR: " << message << '\n';
-        return false;
+    bool expect(bool condition, const char* message) {
+        if (!condition) {
+            std::cerr << "ERROR: " << message << '\n';
+            return false;
+        }
+        std::cout << "OK: " << message << '\n';
+        return true;
     }
-    std::cout << "OK: " << message << '\n';
-    return true;
-}
 } // namespace
 
 int main(int argc, char** argv) {
