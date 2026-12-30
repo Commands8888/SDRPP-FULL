@@ -253,6 +253,11 @@ namespace backend {
         }
         glfwSetWindowMonitor(window, targetMonitor, 0, 0,
             mode->width, mode->height, GLFW_DONT_CARE);
+        if (glfwGetWindowMonitor(window) != targetMonitor) {
+            flog::error("Fullscreen request was not accepted for monitor '{0}'",
+                glfwGetMonitorName(targetMonitor));
+            return false;
+        }
         return true;
     }
 
