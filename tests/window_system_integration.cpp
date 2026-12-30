@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
     const auto isMaximized = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE; };
     ok &= expect(waitUntil(isMaximized), "window manager/compositor applies maximize state");
     if (!expectWayland && x11Display && x11Window) {
-        const hasEwmhMaximize = [&]() {
+        const auto hasEwmhMaximize = [&]() {
             return x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT") &&
                 x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_HORZ");
         };
@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
     const auto isRestored = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_FALSE; };
     ok &= expect(waitUntil(isRestored), "window manager/compositor restores windowed state");
     if (!expectWayland && x11Display && x11Window) {
-        const hasNoEwmhMaximize = [&]() {
+        const auto hasNoEwmhMaximize = [&]() {
             return !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT") &&
                 !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_HORZ");
         };
