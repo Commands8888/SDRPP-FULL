@@ -27,7 +27,7 @@ GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle)
     if (window->wl.outputScaleCount == 0)
         return NULL;
 
-    return (GLFWmonitor*) window->wl.outputScales[window->wl.outputScaleCount - 1].monitor;
+    struct wl_output* output = window->wl.outputScales[window->wl.outputScaleCount - 1].output;\n    return (GLFWmonitor*) wl_output_get_user_data(output);
 }
 ]=])
     file(APPEND "${_glfw_wayland_source}" "\n\n${_glfw_wayland_api}\n")
