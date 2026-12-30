@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the application with a test-only synthetic IQ source under a virtual display.
+# Run the application with a test-only synthetic IQ source under X11 or Wayland.
 set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(cd "${1:-$repo_root/build}" && pwd)
@@ -72,13 +72,25 @@ expected_platform='GLFW platform selected: X11'
 if [ "$display_backend" = wayland ]; then expected_platform='GLFW platform selected: Wayland'; fi
 expected='OK: GUI RadioModule all 110 directed pairs'
 if [ "$variant" = continuity ]; then expected='OK: GUI continuity checked nine analog modes'; fi
-if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log"; then
+expected_scale=""
+if [ -n "${SDRPP_EXPECT_CONTENT_SCALE:-}" ]; then
+    expected_scale="UI scale: detected=${SDRPP_EXPECT_CONTENT_SCALE}"
+fi
+if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log" ||
+   { [ -n "$expected_scale" ] && ! grep -qF "$expected_scale" "$tmp/gui.log"; }; then
     tail -n 90 "$tmp/gui.log" >&2
     if { [ "$status" -eq 139 ] || [ "$status" -eq 134 ]; } && command -v gdb >/dev/null; then
-        env -u APPDIR LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
-            timeout --signal=TERM --kill-after=5 180s xvfb-run -a -s '-screen 0 1280x720x24' \
-            gdb --batch --return-child-result -ex 'set print thread-events off' \
-            -ex run -ex 'thread apply all bt' --args "$build/sdrpp-full" --root "$tmp/config" >&2 || true
+        if [ "$display_backend" = wayland ]; then
+            env -u APPDIR -u DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
+                timeout --signal=TERM --kill-after=5 180s \
+                gdb --batch --return-child-result -ex 'set print thread-events off' \
+                -ex run -ex 'thread apply all bt' --args "$build/sdrpp-full" --root "$tmp/config" >&2 || true
+        else
+            env -u APPDIR -u WAYLAND_DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
+                timeout --signal=TERM --kill-after=5 180s xvfb-run -a -s '-screen 0 1280x720x24' \
+                gdb --batch --return-child-result -ex 'set print thread-events off' \
+                -ex run -ex 'thread apply all bt' --args "$build/sdrpp-full" --root "$tmp/config" >&2 || true
+        fi
     fi
     echo "ERROR: GUI mode test failed (status $status)" >&2
     exit 1
