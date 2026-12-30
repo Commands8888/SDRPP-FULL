@@ -5,6 +5,7 @@
 #include <imgui_internal.h>
 #include <imutils.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <volk/volk.h>
 #include <utils/flog.h>
@@ -834,6 +835,7 @@ namespace ImGui {
         waterfallRebuildLiveHead = 0;
         waterfallRebuildLiveCount = 0;
         waterfallRebuildNewFrameCount = 0;
+        waterfallRebuildRequestedAt = std::chrono::steady_clock::now();
     }
 
     void WaterFall::rebuildWaterfallFb() {
@@ -841,6 +843,14 @@ namespace ImGui {
             || dataWidth <= 0 || waterfallHeight <= 0 || rawFFTSize <= 0) {
             waterfallRebuildPending = false;
             waterfallRebuildActive = false;
+            return;
+        }
+
+        // Do not spend CPU rebuilding a view that is still being changed by
+        // a drag or wheel gesture. Start only after a short quiet interval.
+        if (waterfallRebuildPending && !waterfallRebuildActive
+            && (std::chrono::steady_clock::now() - waterfallRebuildRequestedAt)
+                < std::chrono::milliseconds(120)) {
             return;
         }
 
