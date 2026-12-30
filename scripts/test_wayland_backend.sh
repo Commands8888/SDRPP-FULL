@@ -36,8 +36,8 @@ env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
     --renderer=gl \
     --socket="$wayland_display" \
     --idle-time=0 \
-    --width=1280 \
-    --height=720 \
+    --width=2560 \
+    --height=1440 \
     --scale=2 \
     --no-config \
     --log="$tmp/weston.log" >"$tmp/weston.stdout" 2>&1 &
