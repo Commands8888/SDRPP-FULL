@@ -72,9 +72,16 @@ expected_platform='GLFW platform selected: X11'
 if [ "$display_backend" = wayland ]; then expected_platform='GLFW platform selected: Wayland'; fi
 expected='OK: GUI RadioModule all 110 directed pairs'
 if [ "$variant" = continuity ]; then expected='OK: GUI continuity checked nine analog modes'; fi
-expected_scale="${SDRPP_EXPECT_CONTENT_SCALE:-}"
+expected_scale_line=""
+if [ -n "${SDRPP_EXPECT_CONTENT_SCALE:-}" ]; then
+    expected_layout="${SDRPP_EXPECT_LAYOUT_SCALE:-}"
+    expected_font_raster="${SDRPP_EXPECT_FONT_RASTER_SCALE:-}"
+    expected_scale_line="UI scale: detected=${SDRPP_EXPECT_CONTENT_SCALE}, layout=${expected_layout}, font-raster=${expected_font_raster},"
+fi
+expected_framebuffer_scale="${SDRPP_EXPECT_FRAMEBUFFER_SCALE:-}"
 if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log" ||
-   { [ -n "$expected_scale" ] && ! grep -Eq "UI scale: detected=${expected_scale}|Scale: .*\\(detected=${expected_scale}," "$tmp/gui.log"; }; then
+   { [ -n "$expected_scale_line" ] && ! grep -qF "$expected_scale_line" "$tmp/gui.log"; } ||
+   { [ -n "$expected_framebuffer_scale" ] && ! grep -qF "GLFW framebuffer scale: x=${expected_framebuffer_scale}, y=${expected_framebuffer_scale}" "$tmp/gui.log"; }; then
     tail -n 90 "$tmp/gui.log" >&2
     if { [ "$status" -eq 139 ] || [ "$status" -eq 134 ]; } && command -v gdb >/dev/null; then
         if [ "$display_backend" = wayland ]; then
@@ -95,6 +102,8 @@ fi
 grep -F "$expected_platform" "$tmp/gui.log"
 if [ "$display_backend" = wayland ]; then
     grep -F 'GLFW window content scale:' "$tmp/gui.log"
+    grep -F 'GLFW framebuffer scale:' "$tmp/gui.log"
+    grep -F 'UI scale:' "$tmp/gui.log"
 fi
 if [ "$variant" = continuity ]; then
     grep -E 'GUI continuity mode=|OK: GUI continuity' "$tmp/gui.log"
