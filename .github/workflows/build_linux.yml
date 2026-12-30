@@ -75,7 +75,9 @@ jobs:
           # can arrange shadow memory without Docker's personality restriction.
           run: |
             sudo apt-get update
-            sudo apt-get install -y clang libclang-rt-dev libitpp-dev libvolk-dev libfftw3-dev libzstd-dev libflac-dev libopus-dev
+            # test_noise_reduction.sh includes waterfall.h through the real NR
+            # interfaces, so its host-side compile also needs the OpenGL headers.
+            sudo apt-get install -y clang libclang-rt-dev libitpp-dev libvolk-dev libfftw3-dev libzstd-dev libflac-dev libopus-dev libgl-dev
             CXX=clang++ bash scripts/test_dsd_modes.sh build status
             CXX=clang++ bash scripts/test_runtime_audit.sh build status
             CXX=clang++ bash scripts/test_noise_reduction.sh build status
