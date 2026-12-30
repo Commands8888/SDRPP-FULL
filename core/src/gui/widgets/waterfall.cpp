@@ -1,5 +1,6 @@
 #include <gui/widgets/waterfall.h>
 #include <gui/widgets/waterfall_ring_buffer.h>
+#include <gui/widgets/waterfall_rebuild_policy.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imutils.h>
@@ -296,7 +297,7 @@ namespace ImGui {
 
     void WaterFall::drawWaterfall() {
         // draw() holds buf_mtx: rebuild once using the final view for this frame.
-        if (waterfallRebuildPending) {
+        if (waterfallRebuildPending || waterfallRebuildActive) {
             rebuildWaterfallFb();
         }
         if (waterfallUpdate) {
@@ -826,50 +827,124 @@ namespace ImGui {
     }
 
     void WaterFall::updateWaterfallFb() {
-        // Coalesce zoom, offset and layout changes before drawing the history.
+        // A new view invalidates an in-progress rebuild. The next draw starts
+        // from the final view after the interaction has settled.
+        waterfallRebuildActive = false;
         waterfallRebuildPending = true;
+        waterfallRebuildLiveHead = 0;
+        waterfallRebuildLiveCount = 0;
+        waterfallRebuildNewFrameCount = 0;
     }
 
     void WaterFall::rebuildWaterfallFb() {
-        waterfallRebuildPending = false;
         if (!waterfallVisible || rawFFTs == NULL
             || dataWidth <= 0 || waterfallHeight <= 0 || rawFFTSize <= 0) {
+            waterfallRebuildPending = false;
+            waterfallRebuildActive = false;
             return;
         }
 
-        const double offsetRatio = viewOffset / (wholeBandwidth / 2.0);
-        const int drawDataSize = (viewBandwidth / wholeBandwidth) * rawFFTSize;
-        const int drawDataStart = (((double)rawFFTSize / 2.0) * (offsetRatio + 1))
-                                - (drawDataSize / 2);
-        const float dataRange = waterfallMax - waterfallMin;
-        const int count = std::clamp(fftLines, 0, waterfallHeight);
-        std::vector<float> tempData((size_t)dataWidth);
-
-        // A rebuild restores a linear newest-to-oldest layout at row zero.
-        // New incoming frames then move only the circular head.
-        waterfallHead = 0;
-        for (int i = 0; i < count; i++) {
-            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth,
-                   &rawFFTs[((i + currentFFTLine) % waterfallHeight) * rawFFTSize],
-                   tempData.data());
-            for (int j = 0; j < dataWidth; j++) {
-                const float pixel = (std::clamp<float>(tempData[j], waterfallMin, waterfallMax)
-                                     - waterfallMin) / dataRange;
-                waterfallFb[(i * dataWidth) + j] =
-                    waterfallPallet[(int)(pixel * (WATERFALL_RESOLUTION - 1))];
-            }
+        const size_t pixelCount = (size_t)dataWidth * (size_t)waterfallHeight;
+        if (waterfallRebuildPixels.size() != pixelCount
+            || waterfallRebuildLiveRows.size() != pixelCount
+            || waterfallRebuildTempData.size() != (size_t)dataWidth) {
+            waterfallRebuildPixels.resize(pixelCount);
+            waterfallRebuildLiveRows.resize(pixelCount);
+            waterfallRebuildTempData.resize((size_t)dataWidth);
         }
 
-        for (int i = count; i < waterfallHeight; i++) {
-            std::fill(waterfallFb + (i * dataWidth),
-                      waterfallFb + ((i + 1) * dataWidth),
+        // Capture the requested view and ring origin once. Rebuild work is
+        // spread over several UI frames, so a subsequent view change cancels
+        // this job through updateWaterfallFb().
+        if (waterfallRebuildPending || !waterfallRebuildActive) {
+            waterfallRebuildPending = false;
+            waterfallRebuildActive = true;
+            waterfallRebuildInitialCount = std::clamp(fftLines, 0, waterfallHeight);
+            waterfallRebuildProcessedRows = 0;
+            waterfallRebuildStartLine = currentFFTLine;
+            waterfallRebuildDrawDataSize = std::clamp(
+                (int)((viewBandwidth / wholeBandwidth) * rawFFTSize), 1, rawFFTSize);
+            const double offsetRatio = viewOffset / (wholeBandwidth / 2.0);
+            waterfallRebuildDrawDataStart =
+                (int)(((double)rawFFTSize / 2.0) * (offsetRatio + 1))
+                - (waterfallRebuildDrawDataSize / 2);
+            waterfallRebuildNewFrameCount = 0;
+            waterfallRebuildLiveHead = 0;
+            waterfallRebuildLiveCount = 0;
+            std::fill(waterfallRebuildPixels.begin(), waterfallRebuildPixels.end(),
                       (uint32_t)255 << 24);
         }
 
+        // Bound the amount of historical FFT data scanned in one UI frame.
+        // At 131072 bins this processes up to eight rows; larger FFTs get
+        // proportionally smaller batches, keeping the frame cost bounded.
+        const int rowsPerBatch =
+            waterfall_rebuild_policy::rowsPerBatch(waterfallRebuildDrawDataSize);
+        const int remainingRows =
+            waterfallRebuildInitialCount - waterfallRebuildProcessedRows;
+        const int rowsToProcess = std::min(rowsPerBatch, remainingRows);
+        const float dataRange = waterfallMax - waterfallMin;
+
+        // Visit oldest rows first. The raw FFT ring can receive new frames
+        // between UI frames; this order protects the rows that would otherwise
+        // be overwritten first. New frames are queued separately below.
+        for (int row = 0; row < rowsToProcess; row++) {
+            const int outputRow = waterfall_rebuild_policy::outputRowForOldestFirst(
+                waterfallRebuildInitialCount, waterfallRebuildProcessedRows);
+            const int rowAge = outputRow;
+            uint32_t* output = waterfallRebuildPixels.data() + ((size_t)outputRow * dataWidth);
+
+            // A very high external FFT rate can overwrite an old ring slot
+            // before its slice is reached. Leave that history row blank rather
+            // than reading a newer frame as if it were the original one.
+            if (waterfallRebuildNewFrameCount < (waterfallHeight - rowAge)) {
+                const int sourceRow = waterfall_rebuild_policy::sourceRow(
+                    waterfallRebuildStartLine, rowAge, waterfallHeight);
+                doZoom(waterfallRebuildDrawDataStart, waterfallRebuildDrawDataSize,
+                       rawFFTSize, dataWidth,
+                       &rawFFTs[(size_t)sourceRow * rawFFTSize],
+                       waterfallRebuildTempData.data());
+                for (int x = 0; x < dataWidth; x++) {
+                    const float pixel =
+                        (std::clamp<float>(waterfallRebuildTempData[x], waterfallMin, waterfallMax)
+                         - waterfallMin) / dataRange;
+                    output[x] = waterfallPallet[(int)(pixel * (WATERFALL_RESOLUTION - 1))];
+                }
+            }
+
+            waterfallRebuildProcessedRows++;
+        }
+
+        if (waterfallRebuildProcessedRows < waterfallRebuildInitialCount) { return; }
+
+        // New FFT rows captured during the rebuild are newer than the snapshot.
+        // Move the reconstructed history down and prepend those rows in newest
+        // first order, preserving the waterfall's live continuity.
+        const int liveRows = waterfallRebuildLiveCount;
+        const int retainedHistoryRows =
+            std::min(waterfallRebuildInitialCount, waterfallHeight - liveRows);
+        if (retainedHistoryRows > 0 && liveRows > 0) {
+            memmove(waterfallRebuildPixels.data() + ((size_t)liveRows * dataWidth),
+                    waterfallRebuildPixels.data(),
+                    (size_t)retainedHistoryRows * dataWidth * sizeof(uint32_t));
+        }
+        for (int row = 0; row < liveRows; row++) {
+            const int queueRow = (waterfallRebuildLiveHead + liveRows - 1 - row)
+                               % waterfallHeight;
+            memcpy(waterfallRebuildPixels.data() + ((size_t)row * dataWidth),
+                   waterfallRebuildLiveRows.data() + ((size_t)queueRow * dataWidth),
+                   (size_t)dataWidth * sizeof(uint32_t));
+        }
+
+        memcpy(waterfallFb, waterfallRebuildPixels.data(),
+               pixelCount * sizeof(uint32_t));
+        waterfallHead = 0;
         std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
         waterfallDirtyRows.clear();
         waterfallTextureFullUpdate = true;
         waterfallUpdate = true;
+        waterfallRebuildActive = false;
+        waterfallRebuildPending = false;
     }
 
     void WaterFall::drawBandPlan() {
@@ -1078,8 +1153,19 @@ namespace ImGui {
 
         if (waterfallVisible) {
             delete[] waterfallFb;
-            waterfallFb = new uint32_t[dataWidth * waterfallHeight];
-            memset(waterfallFb, 0, dataWidth * waterfallHeight * sizeof(uint32_t));
+            const size_t waterfallPixels = (size_t)dataWidth * (size_t)waterfallHeight;
+            waterfallFb = new uint32_t[waterfallPixels];
+            memset(waterfallFb, 0, waterfallPixels * sizeof(uint32_t));
+            waterfallRebuildPixels.assign(waterfallPixels, (uint32_t)255 << 24);
+            waterfallRebuildLiveRows.resize(waterfallPixels);
+            waterfallRebuildTempData.resize((size_t)dataWidth);
+            waterfallRebuildActive = false;
+            waterfallRebuildPending = true;
+            waterfallRebuildInitialCount = 0;
+            waterfallRebuildProcessedRows = 0;
+            waterfallRebuildNewFrameCount = 0;
+            waterfallRebuildLiveHead = 0;
+            waterfallRebuildLiveCount = 0;
             waterfallHead = 0;
             waterfallDirtyRows.clear();
             waterfallDirtyRows.reserve((size_t)waterfallHeight);
@@ -1255,12 +1341,30 @@ namespace ImGui {
             if (waterfallHeight > 0 && dataWidth > 0 && waterfallFb != NULL) {
                 waterfallHead = waterfall_ring_buffer::previousRow(waterfallHead, waterfallHeight);
                 uint32_t* newestRow = waterfallFb + ((size_t)waterfallHead * dataWidth);
+                uint32_t* rebuildLiveRow = NULL;
+                if (waterfallRebuildActive) {
+                    int queueRow;
+                    if (waterfallRebuildLiveCount < waterfallHeight) {
+                        queueRow = (waterfallRebuildLiveHead + waterfallRebuildLiveCount)
+                                 % waterfallHeight;
+                        waterfallRebuildLiveCount++;
+                    }
+                    else {
+                        queueRow = waterfallRebuildLiveHead;
+                        waterfallRebuildLiveHead =
+                            (waterfallRebuildLiveHead + 1) % waterfallHeight;
+                    }
+                    rebuildLiveRow = waterfallRebuildLiveRows.data()
+                                   + ((size_t)queueRow * dataWidth);
+                    waterfallRebuildNewFrameCount++;
+                }
                 const float dataRange = waterfallMax - waterfallMin;
                 for (int j = 0; j < dataWidth; j++) {
                     const float pixel = (std::clamp<float>(latestFFT[j], waterfallMin, waterfallMax)
                                          - waterfallMin) / dataRange;
                     const int id = (int)(pixel * (WATERFALL_RESOLUTION - 1));
                     newestRow[j] = waterfallPallet[id];
+                    if (rebuildLiveRow != NULL) { rebuildLiveRow[j] = newestRow[j]; }
                 }
 
                 // A pending full rebuild already covers all pixels. Otherwise

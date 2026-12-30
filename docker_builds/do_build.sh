@@ -85,6 +85,8 @@ make VERBOSE=1 -j"$(nproc)"
 bash ../scripts/test_audio_equalizer.sh
 # Exercise Direct Sampling / tuner-mode transitions against a fake RTL device.
 bash ../scripts/test_rtl_source_backend.sh "$PWD"
+# Verify bounded, oldest-first waterfall history rebuild scheduling.
+bash ../scripts/test_waterfall_rebuild_policy.sh
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
     # Run while this build container is alive, before packaging/upload.
     bash ../scripts/test_radio_gui_modes.sh "$PWD"
