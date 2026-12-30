@@ -4,7 +4,8 @@ endif ()
 
 set(_glfw_wayland_source "${GLFW_SOURCE_DIR}/src/wl_window.c")
 set(_glfw_wayland_platform_header "${GLFW_SOURCE_DIR}/src/wl_platform.h")
-foreach (_glfw_file IN ITEMS "${_glfw_wayland_source}" "${_glfw_wayland_platform_header}")
+set(_glfw_wayland_monitor_source "${GLFW_SOURCE_DIR}/src/wl_monitor.c")
+foreach (_glfw_file IN ITEMS "${_glfw_wayland_source}" "${_glfw_wayland_platform_header}" "${_glfw_wayland_monitor_source}")
     if (NOT EXISTS "${_glfw_file}")
         message(FATAL_ERROR "The pinned GLFW Wayland source file was not found: ${_glfw_file}")
     endif ()
@@ -83,4 +84,49 @@ GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle)
 endif ()
 
 file(WRITE "${_glfw_wayland_source}" "${_glfw_wayland_content}")
+
+# GLFW releases monitor objects on hot-unplug. Remove that monitor from every
+# window's tracked output list before the object and wl_output proxy are freed.
+# This keeps the query from ever returning a dangling monitor pointer.
+file(READ "${_glfw_wayland_monitor_source}" _glfw_wayland_monitor_content)
+set(_glfw_free_monitor_old [=[
+void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
+{
+    if (monitor->wl.output)
+        wl_output_destroy(monitor->wl.output);
+}
+]=])
+set(_glfw_free_monitor_new [=[
+void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
+{
+    for (_GLFWwindow* window = _glfw.windowListHead; window; window = window->next)
+    {
+        for (size_t i = 0; i < window->wl.outputScaleCount; )
+        {
+            if (window->wl.outputScales[i].monitor == monitor)
+            {
+                window->wl.outputScales[i] =
+                    window->wl.outputScales[window->wl.outputScaleCount - 1];
+                window->wl.outputScaleCount--;
+            }
+            else
+                i++;
+        }
+    }
+
+    if (monitor->wl.output)
+        wl_output_destroy(monitor->wl.output);
+}
+]=])
+string(FIND "${_glfw_wayland_monitor_content}" "window->wl.outputScales[i].monitor == monitor" _glfw_hotplug_cleanup_position)
+if (_glfw_hotplug_cleanup_position EQUAL -1)
+    string(FIND "${_glfw_wayland_monitor_content}" "${_glfw_free_monitor_old}" _glfw_free_monitor_position)
+    if (_glfw_free_monitor_position EQUAL -1)
+        message(FATAL_ERROR "Could not locate the expected GLFW 3.5.1 Wayland monitor cleanup function")
+    endif ()
+    string(REPLACE "${_glfw_free_monitor_old}" "${_glfw_free_monitor_new}"
+        _glfw_wayland_monitor_content "${_glfw_wayland_monitor_content}")
+    file(WRITE "${_glfw_wayland_monitor_source}" "${_glfw_wayland_monitor_content}")
+endif ()
+
 message(STATUS "Applied SDR++ Wayland surface-output monitor query to GLFW 3.5.1")
