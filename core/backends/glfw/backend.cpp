@@ -149,6 +149,23 @@ namespace backend {
         }
     }
 
+    static void logWindowFramebufferScaleIfChanged() {
+        static float lastScaleX = -1.0f;
+        static float lastScaleY = -1.0f;
+        int logicalWidth = 0, logicalHeight = 0, framebufferWidth = 0, framebufferHeight = 0;
+        glfwGetWindowSize(window, &logicalWidth, &logicalHeight);
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        if (logicalWidth <= 0 || logicalHeight <= 0) { return; }
+
+        float scaleX = (float)framebufferWidth / (float)logicalWidth;
+        float scaleY = (float)framebufferHeight / (float)logicalHeight;
+        if (std::fabs(scaleX - lastScaleX) > 0.01f || std::fabs(scaleY - lastScaleY) > 0.01f) {
+            flog::info("GLFW framebuffer scale: x={0:.2f}, y={1:.2f}", scaleX, scaleY);
+            lastScaleX = scaleX;
+            lastScaleY = scaleY;
+        }
+    }
+
     static void onWindowContentScaleChanged(GLFWwindow* w, float xscale, float yscale) {
         if (!std::isfinite(xscale) || xscale <= 0.0f) { return; }
         if (std::isfinite(yscale) && yscale > 0.0f && std::fabs(xscale - yscale) > 0.01f) {
@@ -385,6 +402,7 @@ namespace backend {
         // Main loop
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
+            logWindowFramebufferScaleIfChanged();
 
             common::applyPendingScaleChanges(scaleState, scaleState.detectedContentScale, false);
 
