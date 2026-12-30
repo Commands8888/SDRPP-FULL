@@ -4,6 +4,8 @@
 namespace backend {
     int init(std::string resDir = "");
     float getContentScale();
+    float getUIScale();
+    float getFontRasterScale();
     void setUserScaleFactor(float factor);
     void beginFrame();
     void render(bool vsync = true);
