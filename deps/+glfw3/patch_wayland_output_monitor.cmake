@@ -64,8 +64,9 @@ if (_glfw_wayland_api_position EQUAL -1)
     set(_glfw_wayland_api [=[
 /*
  * SDR++ extension: return the monitor associated with the most recently
- * entered wl_output for a window. The pointer is opaque and may be stale after
- * hot-unplug; callers must compare it against glfwGetMonitors() first.
+ * entered wl_output for a window. The hot-unplug path removes disconnected
+ * outputs before freeing their monitor objects; callers still verify the
+ * monitor against glfwGetMonitors() before selecting it.
  */
 GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle)
 {
@@ -87,7 +88,8 @@ file(WRITE "${_glfw_wayland_source}" "${_glfw_wayland_content}")
 
 # GLFW releases monitor objects on hot-unplug. Remove that monitor from every
 # window's tracked output list before the object and wl_output proxy are freed.
-# This keeps the query from ever returning a dangling monitor pointer.
+# This keeps the query from returning a dangling monitor pointer and immediately
+# recalculates any affected window framebuffer scale from its remaining outputs.
 file(READ "${_glfw_wayland_monitor_source}" _glfw_wayland_monitor_content)
 set(_glfw_free_monitor_old [=[
 void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
@@ -112,6 +114,7 @@ void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
             else
                 i++;
         }
+        _glfwUpdateBufferScaleFromOutputsWayland(window);
     }
 
     if (monitor->wl.output)
