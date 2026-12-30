@@ -24,7 +24,7 @@ if [ -f "$cache" ]; then
 
     source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$cache")
     if [ -z "$source_dir" ] || [ ! -f "$source_dir/CMakeLists.txt" ] ||
-       ! grep -Eq '^project\\(GLFW VERSION 3\\.5\\.1([[:space:]]|$)' "$source_dir/CMakeLists.txt"; then
+       ! grep -Eq '^project\(GLFW VERSION 3\.5\.1([[:space:]]|$)' "$source_dir/CMakeLists.txt"; then
         echo "ERROR: GLFW source tree is not the official 3.5.1 release: $source_dir" >&2
         exit 1
     fi
@@ -43,15 +43,17 @@ if [ ! -f "$header" ]; then
     echo "ERROR: GLFW header not found: $header" >&2
     exit 1
 fi
-for expected in \
-    "#define GLFW_VERSION_MAJOR 3" \
-    "#define GLFW_VERSION_MINOR 5" \
-    "#define GLFW_VERSION_REVISION 1"; do
-    if ! grep -Fxq "$expected" "$header"; then
-        echo "ERROR: installed GLFW headers do not report version 3.5.1 (missing '$expected')" >&2
+require_header_version() {
+    local macro=$1
+    local expected=$2
+    if ! grep -Eq "^#define[[:space:]]+${macro}[[:space:]]+${expected}[[:space:]]*$" "$header"; then
+        echo "ERROR: installed GLFW headers do not report version 3.5.1 (unexpected ${macro})" >&2
         exit 1
     fi
-done
+}
+require_header_version GLFW_VERSION_MAJOR 3
+require_header_version GLFW_VERSION_MINOR 5
+require_header_version GLFW_VERSION_REVISION 1
 
 archive=$(find "$install_prefix" -type f -name 'libglfw3.a' -print -quit)
 if [ -z "$archive" ]; then
