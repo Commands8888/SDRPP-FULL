@@ -4,14 +4,22 @@
 set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(cd "$1" && pwd)
+# The application core owns the single bundled GLFW instance. Reuse its headers
+# and exported API here; linking a second GLFW copy would split global/context
+# state between the test module and the running application.
+glfw_include="$repo_root/deps/build-default-Release/destdir/usr/local/include"
+if [[ ! -f "$glfw_include/GLFW/glfw3.h" ]]; then
+    echo "ERROR: bundled GLFW headers not found at $glfw_include/GLFW/glfw3.h" >&2
+    exit 1
+fi
 package=$(realpath "$2")
 test "$(id -u)" = 0
 dpkg-deb -x "$package" /
 tmp=$(mktemp -d)
 plugin=/usr/lib/sdrpp-full/plugins/startup_integration.so
 trap 'rm -f "$plugin"; rm -rf "$tmp"' EXIT
-c++ -std=c++17 -O2 -fPIC -shared -I"$repo_root/core/src" -I"$repo_root/core/src/imgui" \
-    "$repo_root/tests/startup_integration.cpp" -L"$build" -lsdrpp_full_core -lglfw -lvolk -pthread \
+c++ -std=c++17 -O2 -fPIC -shared -I"$repo_root/core/src" -I"$repo_root/core/src/imgui" -I"$glfw_include" \
+    "$repo_root/tests/startup_integration.cpp" -L"$build" -lsdrpp_full_core -lvolk -pthread \
     -Wl,-rpath,"$build" -o "$plugin"
 for scenario in fresh reopen resource-recovery; do
     config_root="$tmp/config"
