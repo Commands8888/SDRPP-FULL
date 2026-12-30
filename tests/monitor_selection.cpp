@@ -17,6 +17,7 @@ int main() {
     assert(selectBestMonitor({2200, 100, 800, 600}, monitors.data(), monitors.size()) == 1);
     assert(selectBestMonitor({1600, 100, 800, 600}, monitors.data(), monitors.size()) == 1);
     assert(selectBestMonitor({4000, 100, 200, 200}, monitors.data(), monitors.size()) == 1);
+    assert(selectBestMonitor({5000, 100, 200, 200}, monitors.data(), monitors.size()) == 1);
     assert(selectBestMonitor({-1500, 100, 600, 400}, monitors.data(), monitors.size()) == 2);
     assert(selectBestMonitor({0, 0, 0, 100}, monitors.data(), monitors.size()) == 0);
     assert(selectBestMonitor({0, 0, 100, 100}, nullptr, 0) == 0);
