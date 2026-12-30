@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise GLFW window-management, clipboard and fullscreen APIs on native X11
-# (with a real lightweight WM) and native Wayland (with Weston headless).
+# (with a real lightweight WM), Weston headless, or an active Wayland desktop session.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -106,8 +106,15 @@ case "$backend" in
         fi
         env -u DISPLAY LIBGL_ALWAYS_SOFTWARE=1 timeout --signal=TERM --kill-after=5 40s "$binary" wayland
         ;;
+    wayland-session)
+        if [[ "${XDG_SESSION_TYPE:-}" != "wayland" || -z "${WAYLAND_DISPLAY:-}" ]]; then
+            echo "ERROR: wayland-session must be run inside an active native Wayland desktop session" >&2
+            exit 1
+        fi
+        timeout --signal=TERM --kill-after=5 90s "$binary" wayland interactive
+        ;;
     *)
-        echo "Usage: $0 [build-directory] x11|wayland" >&2
+        echo "Usage: $0 [build-directory] x11|wayland|wayland-session" >&2
         exit 2
         ;;
 esac
