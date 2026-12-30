@@ -863,6 +863,14 @@ namespace backend {
         return density / 160.0f;
     }
 
+    float getUIScale() {
+        return common::effectiveUIScale(scaleState);
+    }
+
+    float getFontRasterScale() {
+        return common::effectiveFontRasterScale(scaleState);
+    }
+
     int end() {
         // Cleanup
         touchScrollRecognizer.reset();
