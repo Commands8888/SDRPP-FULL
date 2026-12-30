@@ -19,7 +19,7 @@ int main() {
     assert(backend::monitor_selection::selectByOverlap(
         {-1200, 120, 900, 700}, horizontal, 0) == 2);
     assert(backend::monitor_selection::selectByOverlap(
-        {1700, 100, 600, 800}, horizontal, 0) == 0);
+        {1600, 100, 640, 800}, horizontal, 0) == 0);
 
     // A window restored into a gap/off-screen area must use the nearest
     // connected display rather than an unrelated fixed primary monitor.
