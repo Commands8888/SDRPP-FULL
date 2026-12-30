@@ -8,6 +8,7 @@
 #include <gui/style.h>
 #include <config.h>
 #include <gui/smgui.h>
+#include <gui/menus/source.h>
 #include <rtl-sdr.h>
 #include "../source_modules/rtl_sdr_source/src/rtl_iq_buffer.h"
 #include <cassert>
@@ -23,6 +24,9 @@ static std::mutex usbEvents;
 static std::atomic<bool> cancelled { false };
 static int openDevices = 0;
 static uint32_t centerFrequency = 0;
+static int appliedDirectSamplingMode = -1;
+static int appliedOffsetTuning = -1;
+static int directSamplingResult = 0;
 static int control() { std::lock_guard<std::mutex> event(usbEvents);return 0; }
 
 extern "C" {
@@ -39,12 +43,20 @@ int rtlsdr_set_center_freq(rtlsdr_dev_t*, uint32_t frequency) { int result=contr
 uint32_t rtlsdr_get_center_freq(rtlsdr_dev_t*) { return centerFrequency; }
 int rtlsdr_set_freq_correction(rtlsdr_dev_t*, int) { return control(); }
 int rtlsdr_set_tuner_bandwidth(rtlsdr_dev_t*, uint32_t) { return control(); }
-int rtlsdr_set_direct_sampling(rtlsdr_dev_t*, int) { return control(); }
+int rtlsdr_set_direct_sampling(rtlsdr_dev_t*, int mode) {
+    int result = control();
+    appliedDirectSamplingMode = mode;
+    return directSamplingResult < 0 ? directSamplingResult : result;
+}
 int rtlsdr_set_bias_tee(rtlsdr_dev_t*, int) { return control(); }
 int rtlsdr_set_agc_mode(rtlsdr_dev_t*, int) { return control(); }
 int rtlsdr_set_tuner_gain(rtlsdr_dev_t*, int) { return control(); }
 int rtlsdr_set_tuner_gain_mode(rtlsdr_dev_t*, int) { return control(); }
-int rtlsdr_set_offset_tuning(rtlsdr_dev_t*, int) { return control(); }
+int rtlsdr_set_offset_tuning(rtlsdr_dev_t*, int enabled) {
+    int result = control();
+    appliedOffsetTuning = enabled;
+    return result;
+}
 int rtlsdr_reset_buffer(rtlsdr_dev_t*) { return control(); }
 int rtlsdr_cancel_async(rtlsdr_dev_t*) { cancelled=true;return 0; }
 int rtlsdr_read_async(rtlsdr_dev_t*, rtlsdr_read_async_cb_t callback, void* ctx, uint32_t, uint32_t bytes) {
@@ -63,6 +75,16 @@ int main() {
     long long maximum=0;
     {
         RTLSDRSourceModule source("RTL control test");
+
+        // Older device entries without a Direct Sampling key must not inherit
+        // the current selection from another device.
+        config.conf["devices"][source.selectedDevName].erase("directSampling");
+        source.directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_Q;
+        source.selectById(source.devId);
+        assert(source.directSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED);
+        assert(config.conf["devices"][source.selectedDevName]["directSampling"] ==
+               rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED);
+
         source.freq=145000000;
         for (int run=0;run<8;++run) {
             source.start(&source);
@@ -88,6 +110,48 @@ int main() {
             assert(!source.workerThread.joinable() && openDevices==0);
             assert(source.stream.read_for(std::chrono::milliseconds(0))==0);
         }
+
+        // Direct Sampling must override stale converter offsets and bypass
+        // zero-IF Offset Tuning, then restore the user's tuner preference
+        // when returning to the ordinary tuner path.
+        source.freq = 7100000;
+        source.offsetTuning = true;
+        source.directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_I;
+        core::configManager.conf = {{"selectedOffset", "SpyVerter R2"}};
+        appliedDirectSamplingMode = -1;
+        appliedOffsetTuning = -1;
+        source.start(&source);
+        auto directDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!source.iqBuffer.droppedPackets()) {
+            assert(std::chrono::steady_clock::now() < directDeadline);
+            std::this_thread::yield();
+        }
+        assert(appliedDirectSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_I);
+        assert(appliedOffsetTuning == 0);
+        assert(centerFrequency == 7100000);
+        assert(core::configManager.conf["selectedOffset"] == "None");
+
+        assert(source.applyDirectSamplingMode(
+            rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED, true));
+        assert(appliedDirectSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED);
+        assert(appliedOffsetTuning == 1);
+
+        assert(source.applyDirectSamplingMode(
+            rtl_sdr_tuning_policy::DIRECT_SAMPLING_Q, true));
+        assert(appliedDirectSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_Q);
+        assert(appliedOffsetTuning == 0);
+        source.stop(&source);
+        assert(openDevices == 0);
+
+        // A driver rejection must abort startup cleanly and release the handle.
+        directSamplingResult = -1;
+        source.directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_I;
+        source.start(&source);
+        assert(!source.running && openDevices == 0);
+        directSamplingResult = 0;
+        source.directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED;
+        source.offsetTuning = false;
+        sourcemenu::setOffsetModeLocked(false);
     }
     assert(openDevices==0);
     std::printf("OK: actual RTL source, 256 gain/AGC/tune cycles with stalled DSP; max=%lld us; 8 starts/stops <100 ms, no open device/thread or stale packet\n",maximum);

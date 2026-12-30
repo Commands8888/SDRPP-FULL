@@ -32,6 +32,8 @@ jobs:
           run: |
             c++ -std=c++17 -Wall -Wextra -Werror -Icore/src tests/frequency_band_utils.cpp -o "$RUNNER_TEMP/frequency_band_utils"
             "$RUNNER_TEMP/frequency_band_utils"
+            c++ -std=c++17 -Wall -Wextra -Werror -Icore/src tests/rtl_tuning_policy.cpp -o "$RUNNER_TEMP/rtl_tuning_policy"
+            "$RUNNER_TEMP/rtl_tuning_policy"
             python3 - <<'PY'
             import json
 

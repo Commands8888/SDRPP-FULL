@@ -83,6 +83,8 @@ cd build
 make VERBOSE=1 -j"$(nproc)"
 # Standalone DSP checks for the Radio five-band audio equalizer.
 bash ../scripts/test_audio_equalizer.sh
+# Exercise Direct Sampling / tuner-mode transitions against a fake RTL device.
+bash ../scripts/test_rtl_source_backend.sh "$PWD"
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
     # Run while this build container is alive, before packaging/upload.
     bash ../scripts/test_radio_gui_modes.sh "$PWD"
