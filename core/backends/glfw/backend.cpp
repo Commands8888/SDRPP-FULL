@@ -577,10 +577,15 @@ namespace backend {
                     else {
                         glfwSetWindowMonitor(window, nullptr, fsPosX, fsPosY, fsWidth, fsHeight, 0);
                     }
-                    fullScreen = false;
-                    core::configManager.acquire();
-                    core::configManager.conf["fullscreen"] = false;
-                    core::configManager.release();
+                    if (glfwGetWindowMonitor(window) == nullptr) {
+                        fullScreen = false;
+                        core::configManager.acquire();
+                        core::configManager.conf["fullscreen"] = false;
+                        core::configManager.release();
+                    }
+                    else {
+                        flog::error("Fullscreen exit request was not accepted; keeping fullscreen state");
+                    }
                 }
             }
 
