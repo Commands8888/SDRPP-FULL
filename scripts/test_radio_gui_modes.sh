@@ -125,7 +125,7 @@ fi
 if [ "$status" -ne 0 ] || [ "$scale_check" -ne 0 ] || \
    ! grep -qF "$expected" "$tmp/gui.log" || \
    ! grep -qF "$expected_platform" "$tmp/gui.log" || \
-   ! grep -qF "$expected_cursor_warp" "$tmp/gui.log" || \\
+   ! grep -qF "$expected_cursor_warp" "$tmp/gui.log" || \
    ! grep -qF "$expected_window_icon" "$tmp/gui.log"; then
     tail -n 90 "$tmp/gui.log" >&2
     echo "---- GLFW / display / DPI diagnostics ----" >&2
@@ -151,7 +151,6 @@ grep -F "$expected_platform" "$tmp/gui.log"
 grep -F "$expected_cursor_warp" "$tmp/gui.log"
 grep -F "$expected_window_icon" "$tmp/gui.log"
 if [ "$display_backend" = wayland ]; then
-    grep -F 'GLFW window icon: supplied by desktop entry (native Wayland)' "$tmp/gui.log"
     if grep -qF 'Wayland: The platform does not support setting the window icon' "$tmp/gui.log"; then
         echo "ERROR: unsupported per-window icon request was sent to native Wayland" >&2
         exit 1
