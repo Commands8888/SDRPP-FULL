@@ -458,7 +458,8 @@ void FrequencySelect::draw() {
     int commaWidth = (int)roundf(commaSz.x);
     int commaOffset = 0;
     bool zeros = true;
-    constexpr double digitTransitionSeconds = 0.085;
+    // A short, eased crossfade keeps digit changes responsive without a hard visual snap.
+    constexpr double digitTransitionSeconds = 0.045;
     const double animationTime = ImGui::GetTime();
 
     if (!digitAnimationInitialized) {
