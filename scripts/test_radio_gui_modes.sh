@@ -12,8 +12,14 @@ if [[ ! -f "$glfw_include/GLFW/glfw3.h" ]]; then
     exit 1
 fi
 variant=${2:-normal}
+display_backend=${3:-x11}
 case "$variant" in normal|nr|continuity) ;; *) exit 2 ;; esac
+case "$display_backend" in x11|wayland) ;; *) echo "ERROR: display backend must be x11 or wayland" >&2; exit 2 ;; esac
 if [ "$variant" = continuity ]; then export SDRPP_TEST_CONTINUITY=1; fi
+if [ "$display_backend" = wayland ] && { [ -z "${WAYLAND_DISPLAY:-}" ] || [ -z "${XDG_RUNTIME_DIR:-}" ]; }; then
+    echo "ERROR: WAYLAND_DISPLAY and XDG_RUNTIME_DIR are required for the Wayland test" >&2
+    exit 2
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/modules" "$tmp/config"
@@ -53,12 +59,20 @@ cat > "$tmp/config/radio_config.json" <<'EOF'
 {"Radio": {"selectedDemodId": 0, "FM": {"highPass": true}, "AM": {"highPass": true}, "CW": {"tone": 800}, "CW-R": {"tone": 900}}}
 EOF
 status=0
-env -u APPDIR LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
-    timeout --signal=TERM --kill-after=5 180s xvfb-run -e /dev/stderr -a -s '-screen 0 1280x720x24' \
-    stdbuf -oL "$build/sdrpp-full" --root "$tmp/config" > "$tmp/gui.log" 2>&1 || status=$?
+if [ "$display_backend" = wayland ]; then
+    env -u APPDIR -u DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
+        timeout --signal=TERM --kill-after=5 180s \
+        stdbuf -oL "$build/sdrpp-full" --root "$tmp/config" > "$tmp/gui.log" 2>&1 || status=$?
+else
+    env -u APPDIR -u WAYLAND_DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
+        timeout --signal=TERM --kill-after=5 180s xvfb-run -e /dev/stderr -a -s '-screen 0 1280x720x24' \
+        stdbuf -oL "$build/sdrpp-full" --root "$tmp/config" > "$tmp/gui.log" 2>&1 || status=$?
+fi
+expected_platform='GLFW platform selected: X11'
+if [ "$display_backend" = wayland ]; then expected_platform='GLFW platform selected: Wayland'; fi
 expected='OK: GUI RadioModule all 110 directed pairs'
 if [ "$variant" = continuity ]; then expected='OK: GUI continuity checked nine analog modes'; fi
-if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log"; then
+if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log"; then
     tail -n 90 "$tmp/gui.log" >&2
     if { [ "$status" -eq 139 ] || [ "$status" -eq 134 ]; } && command -v gdb >/dev/null; then
         env -u APPDIR LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
@@ -68,6 +82,10 @@ if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log"; then
     fi
     echo "ERROR: GUI mode test failed (status $status)" >&2
     exit 1
+fi
+grep -F "$expected_platform" "$tmp/gui.log"
+if [ "$display_backend" = wayland ]; then
+    grep -F 'GLFW window content scale:' "$tmp/gui.log"
 fi
 if [ "$variant" = continuity ]; then
     grep -E 'GUI continuity mode=|OK: GUI continuity' "$tmp/gui.log"
