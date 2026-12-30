@@ -186,7 +186,7 @@ namespace backend {
             float windowScaleX = 1.0f, windowScaleY = 1.0f;
             glfwGetWindowContentScale(window, &windowScaleX, &windowScaleY);
             std::vector<monitor_selection::Scale> monitorScales;
-            monitorScales.reserve(static_cast<size_t>(monitorCount));
+            monitorScales.reserve(static_cast<std::size_t>(monitorCount));
             for (int i = 0; i < monitorCount; ++i) {
                 float scaleX = 1.0f, scaleY = 1.0f;
                 glfwGetMonitorContentScale(monitors[i], &scaleX, &scaleY);
@@ -200,7 +200,7 @@ namespace backend {
             glfwGetWindowPos(window, &windowX, &windowY);
             glfwGetWindowSize(window, &windowWidth, &windowHeight);
             std::vector<monitor_selection::Rect> monitorRects;
-            monitorRects.reserve(static_cast<size_t>(monitorCount));
+            monitorRects.reserve(static_cast<std::size_t>(monitorCount));
             for (int i = 0; i < monitorCount; ++i) {
                 int monitorX = 0, monitorY = 0;
                 glfwGetMonitorPos(monitors[i], &monitorX, &monitorY);
