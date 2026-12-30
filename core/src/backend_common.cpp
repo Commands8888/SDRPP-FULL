@@ -71,11 +71,12 @@ namespace backend::common {
             return false;
         }
 
-        flog::info("Scale: {:.3f} -> {:.3f} (detected={:.2f}, factor={:.2f})", oldScale, effective, detectedContentScale, userScaleFactor);
         state.detectedContentScale = detectedContentScale;
         state.userScaleFactor = userScaleFactor;
         style::setUIScale(effective);
         style::setFontRasterScale(fontRasterScale);
+        flog::info("Effective DPI scales: detected={:.2f}, layout={:.2f}, font-raster={:.2f}, user-factor={:.2f}",
+            detectedContentScale, effective, fontRasterScale, userScaleFactor);
 
         if (!ImGui::GetCurrentContext()) { return true; }
 
