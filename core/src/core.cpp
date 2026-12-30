@@ -516,10 +516,13 @@ int sdrpp_main(int argc, char* argv[]) {
     // Apply the correct effective scale now that the backend (GLFW) can report the actual
     // OS display scale. detectedScale is kept in memory only — not persisted to config.
     {
-        float detected  = backend::getContentScale();
-        float effective = std::clamp(detected * uiScaleFactor, 1.0f, 4.0f);
+        float detected = backend::getContentScale();
+        float effective = backend::getUIScale();
+        float fontRaster = backend::getFontRasterScale();
         style::setUIScale(effective);
-        flog::info("UI scale: detected={:.2f}, factor={:.2f}, effective={:.2f}", detected, uiScaleFactor, effective);
+        style::setFontRasterScale(fontRaster);
+        flog::info("UI scale: detected={0}, layout={1}, font-raster={2}, user-factor={3}",
+            detected, effective, fontRaster, uiScaleFactor);
     }
 
     if (firstStart) {

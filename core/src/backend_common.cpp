@@ -14,6 +14,15 @@ namespace backend::common {
         return std::clamp(detectedContentScale * userScaleFactor, 1.0f, 4.0f);
     }
 
+    float effectiveUIScale(const ScaleState& state) {
+        const float coordinateScale = state.logicalWindowCoordinates ? 1.0f : state.detectedContentScale;
+        return effectiveScale(coordinateScale, state.userScaleFactor);
+    }
+
+    float effectiveFontRasterScale(const ScaleState& state) {
+        return effectiveScale(state.detectedContentScale, state.userScaleFactor);
+    }
+
     float configUserScaleFactor() {
         core::configManager.acquire();
         float factor = core::configManager.conf.value("uiScaleFactor", 1.0f);
@@ -21,10 +30,11 @@ namespace backend::common {
         return factor;
     }
 
-    void initScaleState(ScaleState& state, const std::string& resDir, float detectedContentScale, float userScaleFactor) {
+    void initScaleState(ScaleState& state, const std::string& resDir, float detectedContentScale, float userScaleFactor, bool logicalWindowCoordinates) {
         state.resDir = resDir;
         state.detectedContentScale = detectedContentScale;
         state.userScaleFactor = userScaleFactor;
+        state.logicalWindowCoordinates = logicalWindowCoordinates;
         state.pendingContentScale.store(0.0f);
         state.pendingUserScaleFactor = 0.0f;
     }
@@ -33,7 +43,8 @@ namespace backend::common {
         float oldScale = style::uiScale;
         state.detectedContentScale = detectedContentScale;
         state.userScaleFactor = configUserScaleFactor();
-        style::setUIScale(effectiveScale(state.detectedContentScale, state.userScaleFactor));
+        style::setUIScale(effectiveUIScale(state));
+        style::setFontRasterScale(effectiveFontRasterScale(state));
         return oldScale;
     }
 
@@ -42,6 +53,7 @@ namespace backend::common {
     }
 
     void setUserScaleFactor(ScaleState& state, float userScaleFactor) {
+        flog::info("UI user scale factor requested: {0}", userScaleFactor);
         // Defer the real apply until before NewFrame(), when the font atlas is not locked.
         state.pendingUserScaleFactor = userScaleFactor;
         core::configManager.acquire();
@@ -50,7 +62,9 @@ namespace backend::common {
     }
 
     bool applyScale(ScaleState& state, float detectedContentScale, float userScaleFactor, bool rebuildFonts, bool rescaleMainWindow) {
-        float effective = effectiveScale(detectedContentScale, userScaleFactor);
+        float coordinateScale = state.logicalWindowCoordinates ? 1.0f : detectedContentScale;
+        float effective = effectiveScale(coordinateScale, userScaleFactor);
+        float fontRasterScale = effectiveScale(detectedContentScale, userScaleFactor);
         float oldScale = style::uiScale;
         if (std::fabs(effective - oldScale) < 0.0001f &&
             std::fabs(detectedContentScale - state.detectedContentScale) < 0.0001f &&
@@ -58,10 +72,12 @@ namespace backend::common {
             return false;
         }
 
-        flog::info("Scale: {:.3f} -> {:.3f} (detected={:.2f}, factor={:.2f})", oldScale, effective, detectedContentScale, userScaleFactor);
         state.detectedContentScale = detectedContentScale;
         state.userScaleFactor = userScaleFactor;
         style::setUIScale(effective);
+        style::setFontRasterScale(fontRasterScale);
+        flog::info("Effective DPI scales: detected={0}, layout={1}, font-raster={2}, user-factor={3}, logical-window-coordinates={4}",
+            detectedContentScale, effective, fontRasterScale, userScaleFactor, state.logicalWindowCoordinates);
 
         if (!ImGui::GetCurrentContext()) { return true; }
 

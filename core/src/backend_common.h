@@ -8,13 +8,16 @@ namespace backend::common {
     struct ScaleState {
         float detectedContentScale = 1.0f;
         float userScaleFactor = 1.0f;
+        bool logicalWindowCoordinates = false;
         std::atomic<float> pendingContentScale{0.0f};
         float pendingUserScaleFactor = 0.0f;
         std::string resDir;
     };
 
     float configUserScaleFactor();
-    void initScaleState(ScaleState& state, const std::string& resDir, float detectedContentScale, float userScaleFactor);
+    void initScaleState(ScaleState& state, const std::string& resDir, float detectedContentScale, float userScaleFactor, bool logicalWindowCoordinates = false);
+    float effectiveUIScale(const ScaleState& state);
+    float effectiveFontRasterScale(const ScaleState& state);
     float setScaleFromConfig(ScaleState& state, float detectedContentScale);
     void queueContentScale(ScaleState& state, float detectedContentScale);
     void setUserScaleFactor(ScaleState& state, float userScaleFactor);

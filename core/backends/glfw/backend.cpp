@@ -9,13 +9,13 @@
 #include <version.h>
 #include <core.h>
 #include <filesystem>
+#include <cmath>
 #include <stb_image.h>
 #include <stb_image_resize.h>
 
-// Window identity hints. The AppImage is built against old GLFW 3.3 headers
-// (Ubuntu focal) but runs against whatever libglfw the host provides, so the
-// 3.4-only Wayland hint must be defined here and enabled by a runtime version
-// check instead of a compile-time one.
+// Compatibility definitions for window identity hints introduced in GLFW
+// 3.4. Linux release packages bundle GLFW 3.5.1; the runtime version check
+// below also keeps older downstream system-GLFW builds safe.
 #ifndef GLFW_WAYLAND_APP_ID
 #define GLFW_WAYLAND_APP_ID 0x00026001
 #endif
@@ -90,6 +90,56 @@ namespace backend {
         flog::error("Glfw Error {0}: {1}", error, description);
     }
 
+    static const char* glfwPlatformName(int platform) {
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        switch (platform) {
+            case GLFW_PLATFORM_WIN32:   return "Win32";
+            case GLFW_PLATFORM_COCOA:   return "Cocoa";
+            case GLFW_PLATFORM_WAYLAND: return "Wayland";
+            case GLFW_PLATFORM_X11:     return "X11";
+            case GLFW_PLATFORM_NULL:    return "Null";
+            default:                    return "unknown";
+        }
+#else
+        (void)platform;
+        return "unknown (GLFW before 3.4)";
+#endif
+    }
+
+    static bool isWaylandPlatform() {
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        return glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+        return false;
+#endif
+    }
+
+    static void logGLFWPlatformInfo() {
+        flog::info("GLFW version: {0}", glfwGetVersionString());
+#if defined(__linux__) && (GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4))
+        flog::info("GLFW compiled backends: Wayland={0}, X11={1}",
+            glfwPlatformSupported(GLFW_PLATFORM_WAYLAND) ? "yes" : "no",
+            glfwPlatformSupported(GLFW_PLATFORM_X11) ? "yes" : "no");
+#endif
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        flog::info("GLFW platform selected: {0}", glfwPlatformName(glfwGetPlatform()));
+#else
+        flog::info("GLFW platform selected: {0}", glfwPlatformName(0));
+#endif
+    }
+
+    // Wayland deliberately does not expose global window coordinates. Keep
+    // the saved size for fullscreen restoration, but only query the position
+    // on platforms where GLFW can provide it.
+    static void saveWindowedGeometry() {
+        glfwGetWindowSize(window, &fsWidth, &fsHeight);
+        fsPosX = 0;
+        fsPosY = 0;
+        if (!isWaylandPlatform()) {
+            glfwGetWindowPos(window, &fsPosX, &fsPosY);
+        }
+    }
+
     static void maximized_callback(GLFWwindow* window, int n) {
         if (n == GLFW_TRUE) {
             maximized = true;
@@ -99,7 +149,29 @@ namespace backend {
         }
     }
 
+    static void logWindowFramebufferScaleIfChanged() {
+        static float lastScaleX = -1.0f;
+        static float lastScaleY = -1.0f;
+        int logicalWidth = 0, logicalHeight = 0, framebufferWidth = 0, framebufferHeight = 0;
+        glfwGetWindowSize(window, &logicalWidth, &logicalHeight);
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        if (logicalWidth <= 0 || logicalHeight <= 0) { return; }
+
+        float scaleX = (float)framebufferWidth / (float)logicalWidth;
+        float scaleY = (float)framebufferHeight / (float)logicalHeight;
+        if (std::fabs(scaleX - lastScaleX) > 0.01f || std::fabs(scaleY - lastScaleY) > 0.01f) {
+            flog::info("GLFW framebuffer scale: x={0:.2f}, y={1:.2f}", scaleX, scaleY);
+            lastScaleX = scaleX;
+            lastScaleY = scaleY;
+        }
+    }
+
     static void onWindowContentScaleChanged(GLFWwindow* w, float xscale, float yscale) {
+        if (!std::isfinite(xscale) || xscale <= 0.0f) { return; }
+        if (std::isfinite(yscale) && yscale > 0.0f && std::fabs(xscale - yscale) > 0.01f) {
+            flog::warn("GLFW reported non-uniform content scale (x={0:.2f}, y={1:.2f}); using the horizontal scale for the uniform UI",
+                xscale, yscale);
+        }
         common::queueContentScale(scaleState, xscale);
     }
 
@@ -117,11 +189,23 @@ namespace backend {
         core::configManager.release();
         float userScaleFactor = common::configUserScaleFactor();
 
-        // Setup window
+        // Keep GLFW's automatic platform selection so the current session
+        // determines whether native Wayland or X11 is the usable backend.
         glfwSetErrorCallback(glfw_error_callback);
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        glfwInitHint(GLFW_PLATFORM, GLFW_ANY_PLATFORM);
+#endif
         if (!glfwInit()) {
             return 1;
         }
+        logGLFWPlatformInfo();
+
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        // Keep a full-resolution OpenGL framebuffer on high-DPI displays.
+        // Dear ImGui receives logical window dimensions and the framebuffer
+        // ratio separately in ImGui_ImplGlfw_NewFrame().
+        glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE);
+#endif
 
     #ifdef __APPLE__
         // GL 3.2 + GLSL 150
@@ -134,8 +218,11 @@ namespace backend {
         // Create window with graphics context
         monitor = glfwGetPrimaryMonitor();
         window = glfwCreateWindow(winWidth, winHeight, "SDRPP v" VERSION_STR, NULL, NULL);
-        if (window == NULL)
+        if (window == NULL) {
+            flog::error("Failed to create the GLFW window");
+            glfwTerminate();
             return 1;
+        }
         glfwMakeContextCurrent(window);
     #else
         const char* glsl_version = "#version 120";
@@ -161,12 +248,33 @@ namespace backend {
 
     #endif
 
-        // Query the content scale of the display the window actually landed on
-        if (window) {
-            float xscale = 1.0f, yscale = 1.0f;
-            glfwGetWindowContentScale(window, &xscale, &yscale);
-            common::initScaleState(scaleState, resDir, xscale, userScaleFactor);
+        if (!window) {
+            flog::error("Failed to create a GLFW window with any available OpenGL context");
+            glfwTerminate();
+            return 1;
         }
+
+        // Query both axes. ImGui uses a uniform UI scale, so the horizontal
+        // content scale remains the canonical value; report anisotropic values
+        // rather than silently hiding a compositor/display configuration issue.
+        float xscale = 1.0f, yscale = 1.0f;
+        glfwGetWindowContentScale(window, &xscale, &yscale);
+        if (!std::isfinite(xscale) || xscale <= 0.0f) { xscale = 1.0f; }
+        if (!std::isfinite(yscale) || yscale <= 0.0f) { yscale = xscale; }
+        flog::info("GLFW window content scale: x={0:.2f}, y={1:.2f}", xscale, yscale);
+        if (std::fabs(xscale - yscale) > 0.01f) {
+            flog::warn("GLFW reported non-uniform content scale (x={0:.2f}, y={1:.2f}); using the horizontal scale for the uniform UI",
+                xscale, yscale);
+        }
+
+        int logicalWidth = 0, logicalHeight = 0, framebufferWidth = 0, framebufferHeight = 0;
+        glfwGetWindowSize(window, &logicalWidth, &logicalHeight);
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        float framebufferScaleX = logicalWidth > 0 ? (float)framebufferWidth / (float)logicalWidth : 1.0f;
+        float framebufferScaleY = logicalHeight > 0 ? (float)framebufferHeight / (float)logicalHeight : 1.0f;
+        flog::info("GLFW framebuffer scale: x={0:.2f}, y={1:.2f}", framebufferScaleX, framebufferScaleY);
+
+        common::initScaleState(scaleState, resDir, xscale, userScaleFactor, isWaylandPlatform());
 
         // Load app icon
         if (!std::filesystem::is_regular_file(resDir + "/icons/sdrpp.png")) {
@@ -242,9 +350,7 @@ namespace backend {
         glfwGetWindowSize(window, &_winWidth, &_winHeight);
         if (fullScreen) {
             flog::info("Fullscreen: ON");
-            fsWidth = _winWidth;
-            fsHeight = _winHeight;
-            glfwGetWindowPos(window, &fsPosX, &fsPosY);
+            saveWindowedGeometry();
             const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
             glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
         }
@@ -274,6 +380,14 @@ namespace backend {
         return scaleState.detectedContentScale;
     }
 
+    float getUIScale() {
+        return common::effectiveUIScale(scaleState);
+    }
+
+    float getFontRasterScale() {
+        return common::effectiveFontRasterScale(scaleState);
+    }
+
     void getMouseScreenPos(double& x, double& y) {
         glfwGetCursorPos(window, &x, &y);
     }
@@ -288,6 +402,7 @@ namespace backend {
         // Main loop
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
+            logWindowFramebufferScaleIfChanged();
 
             common::applyPendingScaleChanges(scaleState, scaleState.detectedContentScale, false);
 
@@ -309,9 +424,7 @@ namespace backend {
                 fullScreen = !fullScreen;
                 if (fullScreen) {
                     flog::info("Fullscreen: ON");
-                    fsWidth = _winWidth;
-                    fsHeight = _winHeight;
-                    glfwGetWindowPos(window, &fsPosX, &fsPosY);
+                    saveWindowedGeometry();
                     const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
                     glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
                     core::configManager.acquire();
@@ -320,7 +433,15 @@ namespace backend {
                 }
                 else {
                     flog::info("Fullscreen: OFF");
-                    glfwSetWindowMonitor(window, nullptr, fsPosX, fsPosY, fsWidth, fsHeight, 0);
+                    if (isWaylandPlatform()) {
+                        // Wayland does not provide global window coordinates;
+                        // GLFW will restore the windowed size and let the compositor
+                        // choose its position.
+                        glfwSetWindowMonitor(window, nullptr, 0, 0, fsWidth, fsHeight, 0);
+                    }
+                    else {
+                        glfwSetWindowMonitor(window, nullptr, fsPosX, fsPosY, fsWidth, fsHeight, 0);
+                    }
                     core::configManager.acquire();
                     core::configManager.conf["fullscreen"] = false;
                     core::configManager.release();
