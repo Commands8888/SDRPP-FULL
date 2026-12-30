@@ -21,4 +21,19 @@ inline int sourceRow(int startNewestRow, int rowAge, int rowCount) {
     return (startNewestRow + rowAge) % rowCount;
 }
 
+inline int liveQueueWriteRow(int head, int count, int rowCount) {
+    if (rowCount <= 0) { return 0; }
+    return (count < rowCount) ? ((head + count) % rowCount) : head;
+}
+
+inline int advanceLiveQueueHead(int head, int count, int rowCount) {
+    if (rowCount <= 0 || count < rowCount) { return head; }
+    return (head + 1) % rowCount;
+}
+
+inline int liveQueueRowNewestFirst(int head, int count, int displayRow, int rowCount) {
+    if (rowCount <= 0 || count <= 0) { return 0; }
+    return (head + count - 1 - displayRow + rowCount) % rowCount;
+}
+
 } // namespace waterfall_rebuild_policy

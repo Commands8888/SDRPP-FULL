@@ -297,7 +297,7 @@ namespace ImGui {
     }
 
     void WaterFall::drawWaterfall() {
-        // draw() holds buf_mtx: rebuild once using the final view for this frame.
+        // draw() holds buf_mtx: rebuild the history in bounded slices after view input settles.
         if (waterfallRebuildPending || waterfallRebuildActive) {
             rebuildWaterfallFb();
         }
@@ -939,8 +939,8 @@ namespace ImGui {
                     (size_t)retainedHistoryRows * dataWidth * sizeof(uint32_t));
         }
         for (int row = 0; row < liveRows; row++) {
-            const int queueRow = (waterfallRebuildLiveHead + liveRows - 1 - row)
-                               % waterfallHeight;
+            const int queueRow = waterfall_rebuild_policy::liveQueueRowNewestFirst(
+                waterfallRebuildLiveHead, liveRows, row, waterfallHeight);
             memcpy(waterfallRebuildPixels.data() + ((size_t)row * dataWidth),
                    waterfallRebuildLiveRows.data() + ((size_t)queueRow * dataWidth),
                    (size_t)dataWidth * sizeof(uint32_t));
@@ -1353,16 +1353,14 @@ namespace ImGui {
                 uint32_t* newestRow = waterfallFb + ((size_t)waterfallHead * dataWidth);
                 uint32_t* rebuildLiveRow = NULL;
                 if (waterfallRebuildActive) {
-                    int queueRow;
+                    const int queueRow = waterfall_rebuild_policy::liveQueueWriteRow(
+                        waterfallRebuildLiveHead, waterfallRebuildLiveCount, waterfallHeight);
                     if (waterfallRebuildLiveCount < waterfallHeight) {
-                        queueRow = (waterfallRebuildLiveHead + waterfallRebuildLiveCount)
-                                 % waterfallHeight;
                         waterfallRebuildLiveCount++;
                     }
                     else {
-                        queueRow = waterfallRebuildLiveHead;
-                        waterfallRebuildLiveHead =
-                            (waterfallRebuildLiveHead + 1) % waterfallHeight;
+                        waterfallRebuildLiveHead = waterfall_rebuild_policy::advanceLiveQueueHead(
+                            waterfallRebuildLiveHead, waterfallHeight, waterfallHeight);
                     }
                     rebuildLiveRow = waterfallRebuildLiveRows.data()
                                    + ((size_t)queueRow * dataWidth);

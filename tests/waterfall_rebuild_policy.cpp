@@ -22,6 +22,25 @@ int main() {
         assert(sourceRow(startNewest, output, height) == (startNewest + output) % height);
     }
 
-    std::puts("OK: bounded waterfall rebuild batches and oldest-first ring traversal");
+    // The bounded live-row queue keeps the most recent rows and restores them
+    // newest-first after the historical snapshot has been rebuilt.
+    constexpr int queueCapacity = 4;
+    int queueHead = 0;
+    int queueCount = 0;
+    int queuedFrames[queueCapacity] = {};
+    for (int frame = 1; frame <= 6; ++frame) {
+        const int writeRow = liveQueueWriteRow(queueHead, queueCount, queueCapacity);
+        queuedFrames[writeRow] = frame;
+        if (queueCount < queueCapacity) { queueCount++; }
+        else { queueHead = advanceLiveQueueHead(queueHead, queueCapacity, queueCapacity); }
+    }
+    assert(queueCount == queueCapacity);
+    for (int displayRow = 0; displayRow < queueCapacity; ++displayRow) {
+        const int queueRow = liveQueueRowNewestFirst(
+            queueHead, queueCount, displayRow, queueCapacity);
+        assert(queuedFrames[queueRow] == 6 - displayRow);
+    }
+
+    std::puts("OK: bounded rebuild batches, ring traversal and live-row continuity");
     return 0;
 }
