@@ -57,7 +57,7 @@ case "$backend" in
                 echo "ERROR: Openbox did not publish its EWMH root-window identity" >&2
                 exit 1
             fi
-            "$binary" x11
+            env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 "$binary" x11
         ' _ "$tmp" "$binary"
         ;;
     wayland)
