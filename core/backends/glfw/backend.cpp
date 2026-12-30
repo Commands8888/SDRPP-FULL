@@ -249,7 +249,15 @@ namespace backend {
             flog::warn("GLFW reported non-uniform content scale (x={0:.2f}, y={1:.2f}); using the horizontal scale for the uniform UI",
                 xscale, yscale);
         }
-        common::initScaleState(scaleState, resDir, xscale, userScaleFactor);
+
+        int logicalWidth = 0, logicalHeight = 0, framebufferWidth = 0, framebufferHeight = 0;
+        glfwGetWindowSize(window, &logicalWidth, &logicalHeight);
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        float framebufferScaleX = logicalWidth > 0 ? (float)framebufferWidth / (float)logicalWidth : 1.0f;
+        float framebufferScaleY = logicalHeight > 0 ? (float)framebufferHeight / (float)logicalHeight : 1.0f;
+        flog::info("GLFW framebuffer scale: x={0:.2f}, y={1:.2f}", framebufferScaleX, framebufferScaleY);
+
+        common::initScaleState(scaleState, resDir, xscale, userScaleFactor, isWaylandPlatform());
 
         // Load app icon
         if (!std::filesystem::is_regular_file(resDir + "/icons/sdrpp.png")) {
@@ -353,6 +361,14 @@ namespace backend {
 
     float getContentScale() {
         return scaleState.detectedContentScale;
+    }
+
+    float getUIScale() {
+        return common::effectiveUIScale(scaleState);
+    }
+
+    float getFontRasterScale() {
+        return common::effectiveFontRasterScale(scaleState);
     }
 
     void getMouseScreenPos(double& x, double& y) {
