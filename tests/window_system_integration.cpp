@@ -13,6 +13,19 @@
 
 namespace {
     int unexpectedError = GLFW_NO_ERROR;
+    bool userInputObserved = false;
+
+    void inputKeyCallback(GLFWwindow*, int, int, int action, int) {
+        if (action == GLFW_PRESS) {
+            userInputObserved = true;
+        }
+    }
+
+    void inputMouseButtonCallback(GLFWwindow*, int, int action, int) {
+        if (action == GLFW_PRESS) {
+            userInputObserved = true;
+        }
+    }
 
     void errorCallback(int code, const char* description) {
         unexpectedError = code;
@@ -92,14 +105,16 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "Usage: window_system_integration x11|wayland\n";
+    if (argc < 2 || argc > 3) {
+        std::cerr << "Usage: window_system_integration x11|wayland [interactive]\n";
         return 2;
     }
 
     const bool expectWayland = std::strcmp(argv[1], "wayland") == 0;
-    if (!expectWayland && std::strcmp(argv[1], "x11") != 0) {
-        std::cerr << "ERROR: expected backend must be x11 or wayland\n";
+    const bool interactiveWayland = argc == 3 && std::strcmp(argv[2], "interactive") == 0;
+    if ((!expectWayland && std::strcmp(argv[1], "x11") != 0) ||
+        (argc == 3 && !interactiveWayland)) {
+        std::cerr << "ERROR: expected x11, wayland, or wayland interactive\n";
         return 2;
     }
 
@@ -123,6 +138,18 @@ int main(int argc, char** argv) {
     if (!monitors || monitorCount <= 0) {
         glfwTerminate();
         return 1;
+    }
+
+    for (int i = 0; i < monitorCount; ++i) {
+        float scaleX = 1.0f, scaleY = 1.0f;
+        glfwGetMonitorContentScale(monitors[i], &scaleX, &scaleY);
+        const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+        std::cout << "DISPLAY: index=" << i << " name=" << glfwGetMonitorName(monitors[i])
+                  << " scale=" << scaleX << "x" << scaleY;
+        if (mode) {
+            std::cout << " mode=" << mode->width << "x" << mode->height;
+        }
+        std::cout << '\n';
     }
 
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
@@ -190,10 +217,6 @@ int main(int argc, char** argv) {
     ok &= expect(waitUntil(hasRequestedSize), "window resize request is applied");
 
     if (!expectWayland) {
-        // X11 selection ownership is synchronous enough for this headless
-        // test. Wayland clipboard ownership requires a compositor-issued
-        // input serial; Weston headless has no physical input device, so
-        // clipboard is validated only in interactive Wayland desktop runs.
         constexpr const char* clipboardText = "SDRPP-FULL native clipboard integration";
         glfwSetClipboardString(window, clipboardText);
         const auto hasClipboardText = [&]() {
@@ -202,8 +225,25 @@ int main(int argc, char** argv) {
         };
         ok &= expect(waitUntil(hasClipboardText), "X11 clipboard text can be written and read through GLFW");
     }
+    else if (interactiveWayland) {
+        std::cout << "INPUT: click this window or press a key within 20 seconds to test Wayland clipboard\n";
+        glfwSetKeyCallback(window, inputKeyCallback);
+        glfwSetMouseButtonCallback(window, inputMouseButtonCallback);
+        if (waitUntil([]() { return userInputObserved; }, 20000)) {
+            constexpr const char* clipboardText = "SDRPP-FULL native Wayland clipboard integration";
+            glfwSetClipboardString(window, clipboardText);
+            const auto hasClipboardText = [&]() {
+                const char* value = glfwGetClipboardString(window);
+                return value && std::strcmp(value, clipboardText) == 0;
+            };
+            ok &= expect(waitUntil(hasClipboardText), "Wayland clipboard text can be written and read after real input");
+        }
+        else {
+            std::cout << "SKIP: no real key or mouse input was received for Wayland clipboard verification\n";
+        }
+    }
     else {
-        std::cout << "SKIP: Wayland clipboard requires a live input serial; headless compositor has no physical input\n";
+        std::cout << "SKIP: headless Wayland compositor has no physical input serial for clipboard ownership\n";
     }
 
     glfwMaximizeWindow(window);
