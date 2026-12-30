@@ -34,6 +34,27 @@ namespace {
         return predicate();
     }
 
+    bool x11WindowHasFrameExtents(Display* display, Window window) {
+        const Atom property = XInternAtom(display, "_NET_FRAME_EXTENTS", False);
+        Atom actualType = None;
+        int actualFormat = 0;
+        unsigned long itemCount = 0;
+        unsigned long bytesAfter = 0;
+        unsigned char* data = nullptr;
+        const int status = XGetWindowProperty(display, window, property, 0, 4, False,
+            XA_CARDINAL, &actualType, &actualFormat, &itemCount, &bytesAfter, &data);
+        bool decorated = false;
+        if (status == Success && actualType == XA_CARDINAL && actualFormat == 32 &&
+            itemCount == 4 && data) {
+            const auto* extents = reinterpret_cast<const unsigned long*>(data);
+            decorated = extents[0] + extents[1] + extents[2] + extents[3] > 0;
+        }
+        if (data) {
+            XFree(data);
+        }
+        return decorated;
+    }
+
     bool x11WindowHasAtom(Display* display, Window window, const char* propertyName, const char* atomName) {
         const Atom property = XInternAtom(display, propertyName, False);
         const Atom expected = XInternAtom(display, atomName, False);
@@ -138,6 +159,8 @@ int main(int argc, char** argv) {
             XFree(protocols);
         }
         ok &= expect(hasDeleteWindowProtocol, "X11 window registers ICCCM WM_DELETE_WINDOW");
+        const auto hasOpenboxFrame = [&]() { return x11WindowHasFrameExtents(x11Display, x11Window); };
+        ok &= expect(waitUntil(hasOpenboxFrame), "Openbox publishes non-zero EWMH frame extents for decorated window");
     }
 
     if (expectWayland) {
@@ -197,6 +220,13 @@ int main(int argc, char** argv) {
     glfwRestoreWindow(window);
     const auto isRestored = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_FALSE; };
     ok &= expect(waitUntil(isRestored), "window manager/compositor restores windowed state");
+    if (!expectWayland && x11Display && x11Window) {
+        const hasNoEwmhMaximize = [&]() {
+            return !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT") &&
+                !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_HORZ");
+        };
+        ok &= expect(waitUntil(hasNoEwmhMaximize), "Openbox clears both EWMH maximize state atoms after restore");
+    }
 
     for (int i = 0; i < monitorCount; ++i) {
         const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
