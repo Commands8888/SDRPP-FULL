@@ -72,16 +72,51 @@ expected_platform='GLFW platform selected: X11'
 if [ "$display_backend" = wayland ]; then expected_platform='GLFW platform selected: Wayland'; fi
 expected='OK: GUI RadioModule all 110 directed pairs'
 if [ "$variant" = continuity ]; then expected='OK: GUI continuity checked nine analog modes'; fi
-expected_scale_line=""
-if [ -n "${SDRPP_EXPECT_CONTENT_SCALE:-}" ]; then
-    expected_layout="${SDRPP_EXPECT_LAYOUT_SCALE:-}"
-    expected_font_raster="${SDRPP_EXPECT_FONT_RASTER_SCALE:-}"
-    expected_scale_line="detected=${SDRPP_EXPECT_CONTENT_SCALE}, layout=${expected_layout}, font-raster=${expected_font_raster}, user-factor="
+scale_check=0
+if [ -n "${SDRPP_EXPECT_CONTENT_SCALE:-}" ] || [ -n "${SDRPP_EXPECT_FRAMEBUFFER_SCALE:-}" ]; then
+    python3 - "$tmp/gui.log" "${SDRPP_EXPECT_CONTENT_SCALE:-}" "${SDRPP_EXPECT_LAYOUT_SCALE:-}" \
+        "${SDRPP_EXPECT_FONT_RASTER_SCALE:-}" "${SDRPP_EXPECT_FRAMEBUFFER_SCALE:-}" <<'PY' || scale_check=1
+import math
+import re
+import sys
+
+path, expected_detected, expected_layout, expected_font, expected_framebuffer = sys.argv[1:]
+with open(path, encoding="utf-8", errors="replace") as stream:
+    log = stream.read()
+
+def near(actual, expected):
+    return abs(float(actual) - float(expected)) <= 0.01
+
+if expected_detected:
+    records = re.findall(
+        r"Effective DPI scales: detected=([0-9.]+), layout=([0-9.]+), "
+        r"font-raster=([0-9.]+), user-factor=([0-9.]+), logical-window-coordinates=(true|false)",
+        log,
+    )
+    valid = any(
+        near(detected, expected_detected)
+        and near(layout, expected_layout)
+        and near(font, expected_font)
+        and near(user_factor, 1.0)
+        and logical == "true"
+        for detected, layout, font, user_factor, logical in records
+    )
+    if not valid:
+        print("ERROR: Wayland DPI scale values did not match expectations.")
+        print("Expected detected/layout/font-raster/user-factor/logical: "
+              f"{expected_detected}/{expected_layout}/{expected_font}/1.0/true")
+        print("Observed effective scale records:", records)
+        sys.exit(1)
+
+if expected_framebuffer:
+    records = re.findall(r"GLFW framebuffer scale: x=([0-9.]+), y=([0-9.]+)", log)
+    if not any(near(x, expected_framebuffer) and near(y, expected_framebuffer) for x, y in records):
+        print(f"ERROR: framebuffer scale {expected_framebuffer}x was not observed.")
+        print("Observed framebuffer scales:", records)
+        sys.exit(1)
+PY
 fi
-expected_framebuffer_scale="${SDRPP_EXPECT_FRAMEBUFFER_SCALE:-}"
-if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log" ||
-   { [ -n "$expected_scale_line" ] && ! grep -qF "UI scale: ${expected_scale_line}" "$tmp/gui.log" && ! grep -qF "Effective DPI scales: ${expected_scale_line}" "$tmp/gui.log"; } ||
-   { [ -n "$expected_framebuffer_scale" ] && ! grep -qF "GLFW framebuffer scale: x=${expected_framebuffer_scale}, y=${expected_framebuffer_scale}" "$tmp/gui.log"; }; then
+if [ "$status" -ne 0 ] || [ "$scale_check" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log"; then
     tail -n 90 "$tmp/gui.log" >&2
     echo "---- GLFW / display / DPI diagnostics ----" >&2
     grep -Ei 'GLFW|Wayland|X11|content scale|framebuffer scale|UI scale|DPI|display|platform' "$tmp/gui.log" | tail -n 60 >&2 || true
