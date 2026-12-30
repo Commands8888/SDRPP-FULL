@@ -20,7 +20,7 @@ fi
 
 c++ -std=c++17 -O2 -I"$glfw_include" -I"$repo_root/core/backends/glfw" \
     "$repo_root/tests/window_system_integration.cpp" \
-    -L"$build" -lsdrpp_full_core -lvolk -pthread \
+    -L"$build" -lsdrpp_full_core -lvolk -lX11 -pthread \
     -Wl,-rpath,"$build" -o "$binary"
 
 case "$backend" in
