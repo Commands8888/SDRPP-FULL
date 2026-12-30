@@ -183,6 +183,13 @@ namespace backend {
         }
         logGLFWPlatformInfo();
 
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        // Keep a full-resolution OpenGL framebuffer on high-DPI displays.
+        // Dear ImGui receives logical window dimensions and the framebuffer
+        // ratio separately in ImGui_ImplGlfw_NewFrame().
+        glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_TRUE);
+#endif
+
     #ifdef __APPLE__
         // GL 3.2 + GLSL 150
         const char* glsl_version = "#version 150";
