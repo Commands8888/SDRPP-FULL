@@ -36,8 +36,9 @@ int main() {
         { 1.75f, 1.75f },
         { 2.0f, 2.0f }
     };
-    assert(backend::monitor_selection::selectByScale(1.5f, 1.5f, mixedDpi, 0) == 1);
-    assert(backend::monitor_selection::selectByScale(1.75f, 1.75f, mixedDpi, 0) == 2);
+    assert(backend::monitor_selection::selectByScale(1.25f, 1.25f, mixedDpi, 0) == 1);
+    assert(backend::monitor_selection::selectByScale(1.5f, 1.5f, mixedDpi, 0) == 2);
+    assert(backend::monitor_selection::selectByScale(1.75f, 1.75f, mixedDpi, 0) == 3);
     assert(backend::monitor_selection::selectByScale(1.0f, 1.0f, mixedDpi, 0) == 0);
 
     // Equal-DPI monitors cannot be distinguished by scale alone; in that
