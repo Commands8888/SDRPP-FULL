@@ -68,7 +68,7 @@ namespace backend::monitor_selection {
         const std::int64_t centerY = windowTop + std::max(window.height, 0) / 2;
         long double bestDistance = std::numeric_limits<long double>::max();
         bestIndex = -1;
-        for (size_t i = 0; i < monitors.size(); ++i) {
+        for (std::size_t i = 0; i < monitors.size(); ++i) {
             const Rect& monitor = monitors[i];
             if (monitor.width <= 0 || monitor.height <= 0) {
                 continue;
@@ -100,7 +100,7 @@ namespace backend::monitor_selection {
 
         float bestDistance = std::numeric_limits<float>::max();
         int bestIndex = -1;
-        for (size_t i = 0; i < monitorScales.size(); ++i) {
+        for (std::size_t i = 0; i < monitorScales.size(); ++i) {
             const Scale& scale = monitorScales[i];
             if (!std::isfinite(scale.x) || !std::isfinite(scale.y) ||
                 scale.x <= 0.0f || scale.y <= 0.0f) {
