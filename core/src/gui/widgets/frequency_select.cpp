@@ -191,8 +191,9 @@ static void drawDigitalDigit(ImDrawList* drawList, int digit, const ImVec2& cell
     // Quantize dimensions in framebuffer pixels, not logical UI units. This
     // retains fractional logical coordinates at 1.25x/1.5x/2x framebuffer scale
     // while keeping the segment weight consistent on the actual display.
-    const float width = pixelGrid.snapX(cellWidth * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.77f : 0.80f));
-    const float height = pixelGrid.snapY(cellHeight * 0.82f);
+    const float width = pixelGrid.snapX(cellWidth * ((style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.85f : 0.88f));
+    // Fill the digit cell more fully while keeping balanced gaps and bezel clearance.
+    const float height = pixelGrid.snapY(cellHeight * 0.90f);
     const float x = pixelGrid.snapX(cellMin.x + (cellWidth - width) * 0.5f);
     const float y = pixelGrid.snapY(cellMin.y + (cellHeight - height) * 0.5f);
     const float thicknessFactor = (style == FREQUENCY_DISPLAY_ICOM_LCD) ? 0.087f
@@ -510,7 +511,8 @@ void FrequencySelect::draw() {
 
         if ((i + 1) % 3 == 0 && i < 11) {
             const float dotX = pixelGrid.snapX(widgetPos.x + ((pos + 1) * digitWidth) + commaOffset + (commaWidth * 0.5f));
-            const float dotY = pixelGrid.snapY(widgetPos.y + (digitHeight * 0.88f));
+            // Keep the group dots aligned with the enlarged digits' lower baseline.
+            const float dotY = pixelGrid.snapY(widgetPos.y + (digitHeight * 0.92f));
             ImU32 dotColor = zeros ? palette.dimDot : palette.dot;
             window->DrawList->AddCircleFilled(ImVec2(dotX, dotY), style::dp(1.5f), dotColor);
             commaOffset += commaWidth;
