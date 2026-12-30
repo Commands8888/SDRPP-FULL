@@ -1,12 +1,11 @@
 FROM ubuntu:focal
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Build toolchain and host-side prerequisites.
+# Build toolchain and native display-stack development prerequisites.
 # Focal is chosen for its old glibc baseline (2.31) — the AppImage will run on
-# any Linux distro shipped after early 2020. Third-party SDR libraries are built
-# through deps/ with the dedicated appimage preset; keep only host ABI/runtime
-# packages here (GLFW/OpenGL stack, audio backend headers, Python for Volk, and
-# generic build tools).
+# any Linux distro shipped after early 2020. GLFW and the other third-party SDR
+# libraries are built through deps/ with the dedicated appimage preset; keep the
+# host OpenGL/EGL, X11/Wayland and audio development interfaces external.
 RUN set -eu; \
     for attempt in 1 2 3; do \
         rm -rf /var/lib/apt/lists/*; \
