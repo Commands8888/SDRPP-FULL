@@ -123,8 +123,7 @@ linuxdeploy \
     --exclude-library "*radeonsi*" \
     --exclude-library "*nouveau*" \
     --exclude-library "*vmwgfx*" \
-    --exclude-library "*libc.so*" \
-
+    --exclude-library "*libc.so*"
 
 if ! find "${APPDIR}/usr/lib" -name 'libitpp.so*' -print -quit | grep -q .; then
     echo 'ERROR: AppImage is missing the DSD ITPP runtime library' >&2

@@ -378,7 +378,7 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
         "libegl1, libglx0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libxkbcommon0")
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
-        "libdecor-0-0, libxcursor1, libxi6, libxinerama1, libxrandr2, libxext6, libxrender1")
+        "libdecor-0-0, libxcursor1, libxi6, libxinerama1, libxrandr2, libxext6, libxrender1, libx11-xcb1, libxxf86vm1")
 
     # Resolve runtime deps via dpkg-shlibdeps instead of a hand-maintained
     # -dev package list, so it adapts to the build host's distro conventions
