@@ -521,7 +521,7 @@ int sdrpp_main(int argc, char* argv[]) {
         float fontRaster = backend::getFontRasterScale();
         style::setUIScale(effective);
         style::setFontRasterScale(fontRaster);
-        flog::info("UI scale: detected={:.2f}, layout={:.2f}, font-raster={:.2f}, user-factor={:.2f}",
+        flog::info("UI scale: detected={0}, layout={1}, font-raster={2}, user-factor={3}",
             detected, effective, fontRaster, uiScaleFactor);
     }
 
