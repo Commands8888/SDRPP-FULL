@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -32,7 +33,7 @@ inline int selectByOverlap(const Rect& window, const std::vector<Rect>& monitors
 
     std::uint64_t bestOverlap = 0;
     int bestIndex = -1;
-    for (size_t i = 0; i < monitors.size(); ++i) {
+    for (std::size_t i = 0; i < monitors.size(); ++i) {
         const Rect& monitor = monitors[i];
         if (monitor.width <= 0 || monitor.height <= 0) {
             continue;
