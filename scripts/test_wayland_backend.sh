@@ -62,4 +62,4 @@ if [ "$ready" -ne 1 ]; then
     exit 1
 fi
 
-bash "$repo_root/scripts/test_radio_gui_modes.sh" "$build" normal wayland
+SDRPP_EXPECT_CONTENT_SCALE=2.00 bash "$repo_root/scripts/test_radio_gui_modes.sh" "$build" normal wayland
