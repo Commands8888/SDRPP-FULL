@@ -370,6 +370,16 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     set(CPACK_DEBIAN_PACKAGE_CONFLICTS "sdrpp-jp")
     set(CPACK_DEBIAN_PACKAGE_REPLACES "sdrpp-jp")
 
+    # GLFW 3.5.1 is statically linked into sdrpp_core and loads its native
+    # display backends with dlopen(). dpkg-shlibdeps cannot discover these
+    # runtime-only dependencies, so declare the required X11 + Wayland client
+    # stack explicitly. Optional X11 extensions and libdecor improve desktop
+    # integration when available.
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS
+        "libegl1, libglx0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libxkbcommon0")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
+        "libdecor-0-0, libxcursor1, libxi6, libxinerama1, libxrandr2, libxext6, libxrender1")
+
     # Resolve runtime deps via dpkg-shlibdeps instead of a hand-maintained
     # -dev package list, so it adapts to the build host's distro conventions
     # (libcurl4 vs libcurl4t64, libvolk2.X vs libvolk3, the libssl ABI of the
