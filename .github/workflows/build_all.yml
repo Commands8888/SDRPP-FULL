@@ -17,6 +17,15 @@ env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+    test_window_monitor_selection:
+        runs-on: ubuntu-latest
+        steps:
+        - uses: actions/checkout@v5
+        - name: Test multi-monitor selection geometry and scale fallback
+          run: |
+            c++ -std=c++17 -Wall -Wextra -Werror -Icore/backends/glfw tests/window_monitor_selection.cpp -o "$RUNNER_TEMP/window_monitor_selection"
+            "$RUNNER_TEMP/window_monitor_selection"
+
     test_audio_notch:
         runs-on: ubuntu-latest
         steps:
