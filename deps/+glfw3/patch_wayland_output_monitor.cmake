@@ -103,6 +103,7 @@ void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
 {
     for (_GLFWwindow* window = _glfw.windowListHead; window; window = window->next)
     {
+        GLFWbool affected = GLFW_FALSE;
         for (size_t i = 0; i < window->wl.outputScaleCount; )
         {
             if (window->wl.outputScales[i].monitor == monitor)
@@ -110,11 +111,13 @@ void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
                 window->wl.outputScales[i] =
                     window->wl.outputScales[window->wl.outputScaleCount - 1];
                 window->wl.outputScaleCount--;
+                affected = GLFW_TRUE;
             }
             else
                 i++;
         }
-        _glfwUpdateBufferScaleFromOutputsWayland(window);
+        if (affected)
+            _glfwUpdateBufferScaleFromOutputsWayland(window);
     }
 
     if (monitor->wl.output)
