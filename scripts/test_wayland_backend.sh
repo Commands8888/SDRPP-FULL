@@ -27,6 +27,10 @@ trap cleanup EXIT
 mkdir -m 700 -p "$runtime_dir"
 export XDG_RUNTIME_DIR="$runtime_dir"
 export WAYLAND_DISPLAY="$wayland_display"
+# GLFW 3.5.1 uses XDG_SESSION_TYPE to prioritize the active desktop backend
+# when GLFW_ANY_PLATFORM is requested. The test compositor is a native
+# Wayland session, so describe it explicitly instead of inheriting runner data.
+export XDG_SESSION_TYPE=wayland
 
 # A scale-2 headless output exercises the high-DPI Wayland path without
 # requiring a physical GPU, display server, or desktop session.
@@ -55,8 +59,8 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 
-if [ "$ready" -ne 1 ]; then
-    echo "ERROR: Weston did not create its Wayland socket" >&2
+if [ "$ready" -ne 1 ] || ! kill -0 "$weston_pid" 2>/dev/null; then
+    echo "ERROR: Weston did not create and keep its Wayland socket" >&2
     [ ! -f "$tmp/weston.log" ] || cat "$tmp/weston.log" >&2
     [ ! -f "$tmp/weston.stdout" ] || cat "$tmp/weston.stdout" >&2
     exit 1
