@@ -75,6 +75,16 @@ int main() {
     long long maximum=0;
     {
         RTLSDRSourceModule source("RTL control test");
+
+        // Older device entries without a Direct Sampling key must not inherit
+        // the current selection from another device.
+        config.conf["devices"][source.selectedDevName].erase("directSampling");
+        source.directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_Q;
+        source.selectById(source.devId);
+        assert(source.directSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED);
+        assert(config.conf["devices"][source.selectedDevName]["directSampling"] ==
+               rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED);
+
         source.freq=145000000;
         for (int run=0;run<8;++run) {
             source.start(&source);

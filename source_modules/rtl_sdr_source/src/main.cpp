@@ -247,6 +247,13 @@ public:
                 configChanged = true;
             }
         }
+        else {
+            // Older per-device entries may predate this option. Do not carry
+            // the previous dongle's Direct Sampling state into this device.
+            directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_DISABLED;
+            config.conf["devices"][selectedDevName]["directSampling"] = directSamplingMode;
+            configChanged = true;
+        }
 
         if (config.conf["devices"][selectedDevName].contains("ppm")) {
             ppm = config.conf["devices"][selectedDevName]["ppm"];
