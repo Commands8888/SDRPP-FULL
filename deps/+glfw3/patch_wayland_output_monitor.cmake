@@ -79,7 +79,7 @@ GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle)
     return (GLFWmonitor*) window->wl.outputScales[window->wl.outputScaleCount - 1].monitor;
 }
 ]=])
-    file(APPEND "${_glfw_wayland_source}" "\n\n${_glfw_wayland_api}\n")
+    string(APPEND _glfw_wayland_content "\n\n${_glfw_wayland_api}\n")
 endif ()
 
 file(WRITE "${_glfw_wayland_source}" "${_glfw_wayland_content}")
