@@ -39,9 +39,12 @@ sdrpp_register_dep(libogg
     DEFAULT_LINKAGE portable:static distro:shared android:static
     USAGE core)
 
+# GLFW is part of the core windowing backend, not a distro ABI dependency.
+# Bundle and statically link the pinned upstream build so Linux packages carry
+# the same GLFW 3.5.1 implementation and do not depend on the host libglfw ABI.
 sdrpp_register_dep(glfw3
-    DEFAULT_SOURCE  portable:bundled distro:system android:bundled
-    DEFAULT_LINKAGE portable:static distro:shared android:static
+    DEFAULT_SOURCE  portable:bundled distro:bundled android:bundled
+    DEFAULT_LINKAGE portable:static distro:static android:static
     USAGE core)
 
 sdrpp_register_dep(volk

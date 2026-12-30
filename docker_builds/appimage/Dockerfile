@@ -16,7 +16,8 @@ RUN set -eu; \
         python3 python3-pip \
         wget curl unzip p7zip-full file patchelf xxd \
         autoconf automake libtool \
-        libglfw3-dev libpulse-dev libasound2-dev \
+        xorg-dev libwayland-dev libwayland-bin libxkbcommon-dev \
+        libgl-dev libegl-dev libpulse-dev libasound2-dev \
         libssl-dev liborc-0.4-dev libitpp-dev; then break; fi; \
         if [ "$attempt" = 3 ]; then exit 1; fi; \
         sleep 10; \

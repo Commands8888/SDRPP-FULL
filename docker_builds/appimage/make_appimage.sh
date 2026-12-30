@@ -30,8 +30,8 @@ git config --global --add safe.directory "${SRC_DIR}"
 # Configure SDR++ through the root CMake project and let OPT_BUILD_DEPS drive
 # the deps/ bootstrap. That keeps the dependency build aligned with the same
 # module options as the main binary, so only the needed recipe closure is built.
-# GLFW remains host-provided on Linux AppImage; the appimage deps preset keeps
-# that exception while bundling the rest through deps/.
+# GLFW 3.5.1 is built from source with both Linux backends and statically linked
+# into sdrpp_core; only the host display-server and GPU driver stack remains external.
 # ---------------------------------------------------------------------------
 cd "${SRC_DIR}"
 # Don't wipe deps/build-appimage unconditionally: CI restores it from the
@@ -46,6 +46,8 @@ cd "${SRC_DIR}"
 rm -rf build
 
 cmake --preset ci-appimage -DOPT_BUILD_DSD=ON
+bash "${SRC_DIR}/scripts/verify_glfw_build.sh" \
+    "${SRC_DIR}/deps/build-appimage/builds/glfw3" "${DEPS_PREFIX}"
 cd build
 
 make -j"$(nproc)"
@@ -56,6 +58,7 @@ make -j"$(nproc)"
 rm -rf "${APPDIR}"
 make install DESTDIR="${APPDIR}"
 
+bash "${SRC_DIR}/scripts/verify_bundled_glfw_runtime.sh" "${APPDIR}"
 bash "${SRC_DIR}/scripts/verify_private_rtlsdr.sh" \
     "${APPDIR}/usr/lib/sdrpp-full/plugins/rtl_sdr_source.so" "${APPDIR}"
 
@@ -81,8 +84,9 @@ if ! grep -qx "StartupWMClass=${APP_ID}" "${DESKTOP_DST}"; then
 fi
 
 # ---------------------------------------------------------------------------
-# Bundle dependencies. GPU/X11/glibc/glfw libs come from the host — bundling
-# them breaks driver ABI on the user's machine.
+# Bundle dependencies. GPU drivers, OpenGL/EGL, X11 and Wayland client
+# libraries come from the host — bundling them breaks the system graphics ABI.
+# GLFW itself is statically included in sdrpp_core.
 # ---------------------------------------------------------------------------
 export LD_LIBRARY_PATH="${DEPS_PREFIX}/lib:${APPDIR}/usr/lib:${LD_LIBRARY_PATH:-}"
 
@@ -120,7 +124,7 @@ linuxdeploy \
     --exclude-library "*nouveau*" \
     --exclude-library "*vmwgfx*" \
     --exclude-library "*libc.so*" \
-    --exclude-library "*libglfw*"
+
 
 if ! find "${APPDIR}/usr/lib" -name 'libitpp.so*' -print -quit | grep -q .; then
     echo 'ERROR: AppImage is missing the DSD ITPP runtime library' >&2
@@ -128,49 +132,15 @@ if ! find "${APPDIR}/usr/lib" -name 'libitpp.so*' -print -quit | grep -q .; then
 fi
 
 # ---------------------------------------------------------------------------
-# Replace linuxdeploy's generated AppRun with one that gives a friendly
-# diagnostic when host-provided libglfw3 is missing — otherwise the user
-# just sees the dynamic loader's "libglfw.so.3: cannot open shared object".
+# Replace linuxdeploy's generated AppRun with a small launcher. GLFW is
+# statically bundled; only the host display-server and graphics-driver stack
+# is used at runtime.
 # ---------------------------------------------------------------------------
-# linuxdeploy may create AppRun as a symlink to usr/bin/sdrpp-full. Remove it
-# first so the here-doc below creates a new launcher instead of overwriting
-# the real app binary through that symlink.
 rm -f "${APPDIR}/AppRun"
 cat > "${APPDIR}/AppRun" <<'APPRUN_EOF'
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "${0}")")"
-
-have_glfw() {
-    for ldc in /sbin/ldconfig /usr/sbin/ldconfig ldconfig; do
-        if command -v "$ldc" >/dev/null 2>&1; then
-            "$ldc" -p 2>/dev/null | grep -qE 'libglfw\.so\.3' && return 0
-        fi
-    done
-    for d in /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /lib /lib64; do
-        [ -e "$d/libglfw.so.3" ] && return 0
-    done
-    return 1
-}
-
-if ! have_glfw; then
-    cat >&2 <<'MSG'
-ERROR: libglfw3 is not installed on this system.
-
-SDRPP-FULL relies on the host's libglfw3 because GLFW links against your
-system's OpenGL and X11 stack — bundling it inside the AppImage would
-break GPU drivers. Install it with:
-
-  Debian / Ubuntu / Mint:   sudo apt install libglfw3
-  Fedora / RHEL / Rocky:    sudo dnf install glfw
-  openSUSE:                 sudo zypper install libglfw3
-  Arch / Manjaro:           sudo pacman -S glfw
-
-Then re-run the AppImage.
-MSG
-    exit 1
-fi
-
-export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
 export PATH="${HERE}/usr/bin:${PATH}"
 exec "${HERE}/usr/bin/sdrpp-full" "$@"
 APPRUN_EOF
@@ -187,6 +157,7 @@ appimagetool "${APPDIR}" "${OUT}"
 # Verify the packed payload too, after linuxdeploy's dependency bundling.
 verify_dir=$(mktemp -d)
 (cd "$verify_dir" && "$OUT" --appimage-extract >/dev/null)
+bash "${SRC_DIR}/scripts/verify_bundled_glfw_runtime.sh" "$verify_dir/squashfs-root"
 bash "${SRC_DIR}/scripts/verify_private_rtlsdr.sh" \
     "$verify_dir/squashfs-root/usr/lib/sdrpp-full/plugins/rtl_sdr_source.so" \
     "$verify_dir/squashfs-root"

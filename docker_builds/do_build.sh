@@ -29,20 +29,6 @@ if [ "$CURL_SOURCE" = "bundled" ]; then
     CURL_APT=""
 fi
 
-# Bullseye security packages moved to the Debian archive after LTS ended.
-# Its old package indexes still exist on deb.debian.org, but the referenced
-# .debs are gone there; use the preserved archive for this build container.
-if [ -f /etc/os-release ] && ( . /etc/os-release; [ "$ID:$VERSION_CODENAME" = debian:bullseye ] ); then
-    for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-        [ -f "$source" ] || continue
-        sed -i \
-            -e 's|http://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g' \
-            -e 's|https://deb.debian.org/debian-security|https://archive.debian.org/debian-security|g' \
-            "$source"
-    done
-    printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99bullseye-archive
-fi
-
 # apt-get update immediately before install is not enough: when the archive is
 # mid-publish, the index can still reference a package revision whose .deb was
 # already pruned from the pool, and the install 404s (Acquire::Retries only
@@ -63,11 +49,11 @@ apt_install_with_refresh() {
 }
 
 # Install dependencies and tools
-apt_install_with_refresh build-essential cmake git pkg-config libfftw3-dev libglfw3-dev ${VOLK_PACKAGE} liborc-0.4-dev libzstd-dev ${CURL_APT} libairspy-dev libairspyhf-dev \
+apt_install_with_refresh build-essential cmake git pkg-config libfftw3-dev xorg-dev libwayland-dev libwayland-bin libxkbcommon-dev libgl-dev libegl-dev ${VOLK_PACKAGE} liborc-0.4-dev libzstd-dev ${CURL_APT} libairspy-dev libairspyhf-dev \
     libiio-dev libad9361-dev librtaudio-dev libhackrf-dev libusb-1.0-0-dev libbladerf-dev liblimesuite-dev p7zip-full wget portaudio19-dev \
     libcodec2-dev libflac-dev libopus-dev libogg-dev ${DSD_APT} ${MODE_TEST_APT} autoconf libtool xxd libspdlog-dev ${EXTRA_APT}
 
-# Older base images (Debian bullseye, Ubuntu focal) ship a cmake too old for
+# Older base images can ship a CMake too old for
 # the --preset CLI (3.19+) and CMakePresets v3 (3.21+) that deps/ relies on.
 # Pull a current cmake from PyPI when apt's is too old. PEP 668 isn't enforced
 # on these distros so a plain `pip install` is fine.
@@ -88,6 +74,9 @@ git config --global --add safe.directory /root/SDRPlusPlus
 
 cd SDRPlusPlus
 cmake --preset ci-linux-deb ${CURL_DEP_ARG} ${DSD_CMAKE_ARG}
+bash scripts/verify_glfw_build.sh \
+    deps/build-default-Release/builds/glfw3 \
+    deps/build-default-Release/destdir/usr/local
 bash scripts/test_rtl_async_teardown.sh \
     deps/build-default-Release/dep_librtlsdr-prefix/src/dep_librtlsdr
 cd build
