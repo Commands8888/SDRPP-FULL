@@ -1,4 +1,8 @@
 #include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_X11
+#include <GLFW/glfw3native.h>
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
 #include "wayland_output_monitor.h"
 
 #include <chrono>
@@ -28,6 +32,32 @@ namespace {
         }
         glfwPollEvents();
         return predicate();
+    }
+
+    bool x11WindowHasAtom(Display* display, Window window, const char* propertyName, const char* atomName) {
+        const Atom property = XInternAtom(display, propertyName, False);
+        const Atom expected = XInternAtom(display, atomName, False);
+        Atom actualType = None;
+        int actualFormat = 0;
+        unsigned long itemCount = 0;
+        unsigned long bytesAfter = 0;
+        unsigned char* data = nullptr;
+        const int status = XGetWindowProperty(display, window, property, 0, 128, False,
+            XA_ATOM, &actualType, &actualFormat, &itemCount, &bytesAfter, &data);
+        bool found = false;
+        if (status == Success && actualType == XA_ATOM && actualFormat == 32 && data) {
+            const auto* atoms = reinterpret_cast<const Atom*>(data);
+            for (unsigned long i = 0; i < itemCount; ++i) {
+                if (atoms[i] == expected) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (data) {
+            XFree(data);
+        }
+        return found;
     }
 
     bool expect(bool condition, const char* message) {
@@ -87,6 +117,29 @@ int main(int argc, char** argv) {
     glfwSwapInterval(0);
     glfwPollEvents();
 
+    Display* x11Display = nullptr;
+    Window x11Window = 0;
+    if (!expectWayland) {
+        x11Display = glfwGetX11Display();
+        x11Window = glfwGetX11Window(window);
+        ok &= expect(x11Display != nullptr && x11Window != 0, "native X11 display and window handles are available");
+
+        Atom* protocols = nullptr;
+        int protocolCount = 0;
+        bool hasDeleteWindowProtocol = false;
+        if (x11Display && x11Window &&
+            XGetWMProtocols(x11Display, x11Window, &protocols, &protocolCount)) {
+            const Atom deleteWindow = XInternAtom(x11Display, "WM_DELETE_WINDOW", False);
+            for (int i = 0; i < protocolCount; ++i) {
+                hasDeleteWindowProtocol = hasDeleteWindowProtocol || protocols[i] == deleteWindow;
+            }
+        }
+        if (protocols) {
+            XFree(protocols);
+        }
+        ok &= expect(hasDeleteWindowProtocol, "X11 window registers ICCCM WM_DELETE_WINDOW");
+    }
+
     if (expectWayland) {
         GLFWmonitor* surfaceMonitor = nullptr;
         const bool surfaceEnteredOutput = waitUntil([&]() {
@@ -133,6 +186,13 @@ int main(int argc, char** argv) {
     glfwMaximizeWindow(window);
     const auto isMaximized = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE; };
     ok &= expect(waitUntil(isMaximized), "window manager/compositor applies maximize state");
+    if (!expectWayland && x11Display && x11Window) {
+        const hasEwmhMaximize = [&]() {
+            return x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT") &&
+                x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_HORZ");
+        };
+        ok &= expect(waitUntil(hasEwmhMaximize), "Openbox applies both EWMH maximize state atoms");
+    }
 
     glfwRestoreWindow(window);
     const auto isRestored = [&]() { return glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_FALSE; };
@@ -146,12 +206,18 @@ int main(int argc, char** argv) {
         }
 
         glfwSetWindowMonitor(window, monitors[i], 0, 0, mode->width, mode->height, GLFW_DONT_CARE);
-        const auto isFullscreen = [&]() { return glfwGetWindowMonitor(window) == monitors[i]; };
+        const auto isFullscreen = [&]() {
+            return glfwGetWindowMonitor(window) == monitors[i] &&
+                (expectWayland || x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN"));
+        };
         const bool entered = waitUntil(isFullscreen);
-        ok &= expect(entered, "fullscreen transition targets an enumerated monitor");
+        ok &= expect(entered, "fullscreen transition targets an enumerated monitor and publishes EWMH state");
 
         glfwSetWindowMonitor(window, nullptr, 80, 80, 720, 480, GLFW_DONT_CARE);
-        const auto isWindowed = [&]() { return glfwGetWindowMonitor(window) == nullptr; };
+        const auto isWindowed = [&]() {
+            return glfwGetWindowMonitor(window) == nullptr &&
+                (expectWayland || !x11WindowHasAtom(x11Display, x11Window, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN"));
+        };
         const bool restored = waitUntil(isWindowed);
         ok &= expect(restored, "fullscreen exit returns to windowed mode");
     }
