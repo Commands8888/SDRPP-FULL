@@ -53,7 +53,7 @@ namespace backend::common {
     }
 
     void setUserScaleFactor(ScaleState& state, float userScaleFactor) {
-        flog::info("UI user scale factor requested: {:.2f}", userScaleFactor);
+        flog::info("UI user scale factor requested: {0}", userScaleFactor);
         // Defer the real apply until before NewFrame(), when the font atlas is not locked.
         state.pendingUserScaleFactor = userScaleFactor;
         core::configManager.acquire();
@@ -76,8 +76,8 @@ namespace backend::common {
         state.userScaleFactor = userScaleFactor;
         style::setUIScale(effective);
         style::setFontRasterScale(fontRasterScale);
-        flog::info("Effective DPI scales: detected={:.2f}, layout={:.2f}, font-raster={:.2f}, user-factor={:.2f}, logical-window-coordinates={}",
-            detectedContentScale, effective, fontRasterScale, userScaleFactor, state.logicalWindowCoordinates ? "yes" : "no");
+        flog::info("Effective DPI scales: detected={0}, layout={1}, font-raster={2}, user-factor={3}, logical-window-coordinates={4}",
+            detectedContentScale, effective, fontRasterScale, userScaleFactor, state.logicalWindowCoordinates);
 
         if (!ImGui::GetCurrentContext()) { return true; }
 
