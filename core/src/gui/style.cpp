@@ -16,9 +16,11 @@ namespace style {
 
 #ifndef __ANDROID__
     float uiScale = 1.0f;
+    float fontRasterScale = 1.0f;
     bool touchStyle = false;
 #else
     float uiScale = 3.0f;
+    float fontRasterScale = 3.0f;
     bool touchStyle = true;
 #endif
     uint64_t _scaleEpoch = 0;
@@ -29,8 +31,18 @@ namespace style {
         _scaleEpoch++;
     }
 
+    void setFontRasterScale(float scale) {
+        fontRasterScale = std::clamp(scale, 1.0f, 4.0f);
+    }
+
     uint64_t scaleEpoch() {
         return _scaleEpoch;
+    }
+
+    static void setFontLogicalSize(ImFont* font, float logicalSize) {
+        if (font && font->FontSize > 0.0f) {
+            font->Scale = logicalSize / font->FontSize;
+        }
     }
 
     bool loadFonts(std::string resDir) {
@@ -67,13 +79,16 @@ namespace style {
         hugeBuilder.AddChar(' ');
         hugeBuilder.BuildRanges(&hugeRanges);
         
-        // Add bigger fonts for frequency select and title. Rasterize at
-        // whole-pixel sizes: fractional scales (1.25x, 1.75x, ...) would
-        // otherwise yield fractional glyph metrics that leak into every layout
-        // computed from CalcTextSize().
-        baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), roundf(16.0f * uiScale), NULL, baseRanges.Data);
-        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), roundf(45.0f * uiScale), NULL, bigRanges.Data);
-        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), roundf(128.0f * uiScale), NULL, hugeRanges.Data);
+        // Rasterize at the physical display scale for crisp high-DPI text,
+        // while ImFont::Scale preserves the intended logical layout size.
+        // Whole-pixel raster sizes avoid fractional glyph metrics leaking into
+        // CalcTextSize() and other layout calculations.
+        baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), roundf(16.0f * fontRasterScale), NULL, baseRanges.Data);
+        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), roundf(45.0f * fontRasterScale), NULL, bigRanges.Data);
+        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), roundf(128.0f * fontRasterScale), NULL, hugeRanges.Data);
+        setFontLogicalSize(baseFont, 16.0f * uiScale);
+        setFontLogicalSize(bigFont, 45.0f * uiScale);
+        setFontLogicalSize(hugeFont, 128.0f * uiScale);
 
         return true;
     }
