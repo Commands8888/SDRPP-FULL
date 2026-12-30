@@ -8,7 +8,9 @@
 #include <utils/opengl_include_code.h>
 #include <version.h>
 #include <core.h>
+#include "monitor_selection.h"
 #include <filesystem>
+#include <vector>
 #include <cmath>
 #include <stb_image.h>
 #include <stb_image_resize.h>
@@ -83,7 +85,7 @@ namespace backend {
     int fsWidth, fsHeight, fsPosX, fsPosY;
     int _winWidth, _winHeight;
     GLFWwindow* window;
-    GLFWmonitor* monitor;
+    GLFWmonitor* lastFullscreenMonitor = nullptr;
     common::ScaleState scaleState;
 
     static void glfw_error_callback(int error, const char* description) {
@@ -138,6 +140,86 @@ namespace backend {
         if (!isWaylandPlatform()) {
             glfwGetWindowPos(window, &fsPosX, &fsPosY);
         }
+    }
+
+    // GLFW exposes a window's global position on X11, allowing deterministic
+    // monitor selection by the portion of the window on each display. Wayland
+    // intentionally omits global positions, so there we use an unambiguous
+    // content-scale match and otherwise retain a still-connected last target.
+    static GLFWmonitor* selectFullscreenMonitor() {
+        int monitorCount = 0;
+        GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
+        if (monitors == nullptr || monitorCount <= 0) {
+            return glfwGetPrimaryMonitor();
+        }
+
+        if (!isWaylandPlatform()) {
+            int windowX = 0, windowY = 0, windowWidth = 0, windowHeight = 0;
+            glfwGetWindowPos(window, &windowX, &windowY);
+            glfwGetWindowSize(window, &windowWidth, &windowHeight);
+            monitor_selection::Rectangle windowRect{windowX, windowY, windowWidth, windowHeight};
+            std::vector<monitor_selection::Rectangle> monitorRects;
+            monitorRects.reserve(static_cast<std::size_t>(monitorCount));
+            for (int i = 0; i < monitorCount; ++i) {
+                int x = 0, y = 0;
+                glfwGetMonitorPos(monitors[i], &x, &y);
+                const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+                monitorRects.push_back(mode
+                    ? monitor_selection::Rectangle{x, y, mode->width, mode->height}
+                    : monitor_selection::Rectangle{x, y, 0, 0});
+            }
+            const std::size_t selected = monitor_selection::selectBestMonitor(
+                windowRect, monitorRects.data(), monitorRects.size());
+            if (monitorRects[selected].width > 0 && monitorRects[selected].height > 0) {
+                return monitors[selected];
+            }
+        }
+        else {
+            float windowScaleX = 1.0f, windowScaleY = 1.0f;
+            glfwGetWindowContentScale(window, &windowScaleX, &windowScaleY);
+            GLFWmonitor* scaleMatch = nullptr;
+            int scaleMatches = 0;
+            for (int i = 0; i < monitorCount; ++i) {
+                float monitorScaleX = 1.0f, monitorScaleY = 1.0f;
+                glfwGetMonitorContentScale(monitors[i], &monitorScaleX, &monitorScaleY);
+                if (std::isfinite(windowScaleX) && std::isfinite(windowScaleY) &&
+                    std::isfinite(monitorScaleX) && std::isfinite(monitorScaleY) &&
+                    std::fabs(windowScaleX - monitorScaleX) <= 0.05f &&
+                    std::fabs(windowScaleY - monitorScaleY) <= 0.05f) {
+                    scaleMatch = monitors[i];
+                    ++scaleMatches;
+                }
+            }
+            if (scaleMatches == 1) { return scaleMatch; }
+
+            if (lastFullscreenMonitor != nullptr) {
+                for (int i = 0; i < monitorCount; ++i) {
+                    if (monitors[i] == lastFullscreenMonitor) { return lastFullscreenMonitor; }
+                }
+                lastFullscreenMonitor = nullptr;
+            }
+        }
+
+        GLFWmonitor* primary = glfwGetPrimaryMonitor();
+        return primary != nullptr ? primary : monitors[0];
+    }
+
+    static bool enterFullscreenOnBestMonitor() {
+        GLFWmonitor* target = selectFullscreenMonitor();
+        if (target == nullptr) {
+            flog::error("Fullscreen unavailable: GLFW reported no connected monitor");
+            return false;
+        }
+        const GLFWvidmode* mode = glfwGetVideoMode(target);
+        if (mode == nullptr) {
+            flog::error("Fullscreen unavailable: selected monitor has no video mode");
+            return false;
+        }
+
+        lastFullscreenMonitor = target;
+        flog::info("Fullscreen target monitor: {0}", glfwGetMonitorName(target));
+        glfwSetWindowMonitor(window, target, 0, 0, mode->width, mode->height, mode->refreshRate);
+        return true;
     }
 
     static void maximized_callback(GLFWwindow* window, int n) {
@@ -216,7 +298,6 @@ namespace backend {
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);           // Required on Mac
 
         // Create window with graphics context
-        monitor = glfwGetPrimaryMonitor();
         window = glfwCreateWindow(winWidth, winHeight, "SDRPP v" VERSION_STR, NULL, NULL);
         if (window == NULL) {
             flog::error("Failed to create the GLFW window");
@@ -226,7 +307,6 @@ namespace backend {
         glfwMakeContextCurrent(window);
     #else
         const char* glsl_version = "#version 120";
-        monitor = NULL;
         for (int i = 0; i < OPENGL_VERSION_COUNT; i++) {
             glsl_version = OPENGL_VERSIONS_GLSL[i];
             glfwWindowHint(GLFW_CLIENT_API, OPENGL_VERSIONS_IS_ES[i] ? GLFW_OPENGL_ES_API : GLFW_OPENGL_API);
@@ -235,7 +315,6 @@ namespace backend {
             setWindowIdentityHints();
 
             // Create window with graphics context
-            monitor = glfwGetPrimaryMonitor();
             window = glfwCreateWindow(winWidth, winHeight, "SDRPP v" VERSION_STR, NULL, NULL);
             if (window == NULL) {
                 flog::info("OpenGL {0}.{1} {2}was not supported", OPENGL_VERSIONS_MAJOR[i], OPENGL_VERSIONS_MINOR[i], OPENGL_VERSIONS_IS_ES[i] ? "ES " : "");
@@ -276,45 +355,49 @@ namespace backend {
 
         common::initScaleState(scaleState, resDir, xscale, userScaleFactor, isWaylandPlatform());
 
-        // Load app icon
-        if (!std::filesystem::is_regular_file(resDir + "/icons/sdrpp.png")) {
-            flog::error("Icon file '{0}' doesn't exist!", resDir + "/icons/sdrpp.png");
-            return 1;
-        }
-
-        GLFWimage icons[10];
-        icons[0].pixels = stbi_load(((std::string)(resDir + "/icons/sdrpp.png")).c_str(), &icons[0].width, &icons[0].height, 0, 4);
-        icons[1].pixels = (unsigned char*)malloc(16 * 16 * 4);
-        icons[1].width = icons[1].height = 16;
-        icons[2].pixels = (unsigned char*)malloc(24 * 24 * 4);
-        icons[2].width = icons[2].height = 24;
-        icons[3].pixels = (unsigned char*)malloc(32 * 32 * 4);
-        icons[3].width = icons[3].height = 32;
-        icons[4].pixels = (unsigned char*)malloc(48 * 48 * 4);
-        icons[4].width = icons[4].height = 48;
-        icons[5].pixels = (unsigned char*)malloc(64 * 64 * 4);
-        icons[5].width = icons[5].height = 64;
-        icons[6].pixels = (unsigned char*)malloc(96 * 96 * 4);
-        icons[6].width = icons[6].height = 96;
-        icons[7].pixels = (unsigned char*)malloc(128 * 128 * 4);
-        icons[7].width = icons[7].height = 128;
-        icons[8].pixels = (unsigned char*)malloc(196 * 196 * 4);
-        icons[8].width = icons[8].height = 196;
-        icons[9].pixels = (unsigned char*)malloc(256 * 256 * 4);
-        icons[9].width = icons[9].height = 256;
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[1].pixels, 16, 16, 16 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[2].pixels, 24, 24, 24 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[3].pixels, 32, 32, 32 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[4].pixels, 48, 48, 48 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[5].pixels, 64, 64, 64 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[6].pixels, 96, 96, 96 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[7].pixels, 128, 128, 128 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[8].pixels, 196, 196, 196 * 4, 4);
-        stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[9].pixels, 256, 256, 256 * 4, 4);
-        glfwSetWindowIcon(window, 10, icons);
-        stbi_image_free(icons[0].pixels);
-        for (int i = 1; i < 10; i++) {
-            free(icons[i].pixels);
+        // Wayland obtains the application icon from the desktop entry/AppID.
+        // GLFW cannot set a per-window icon through the Wayland protocol.
+        if (!isWaylandPlatform()) {
+            // Load app icon
+            if (!std::filesystem::is_regular_file(resDir + "/icons/sdrpp.png")) {
+                flog::error("Icon file '{0}' doesn't exist!", resDir + "/icons/sdrpp.png");
+                return 1;
+            }
+    
+            GLFWimage icons[10];
+            icons[0].pixels = stbi_load(((std::string)(resDir + "/icons/sdrpp.png")).c_str(), &icons[0].width, &icons[0].height, 0, 4);
+            icons[1].pixels = (unsigned char*)malloc(16 * 16 * 4);
+            icons[1].width = icons[1].height = 16;
+            icons[2].pixels = (unsigned char*)malloc(24 * 24 * 4);
+            icons[2].width = icons[2].height = 24;
+            icons[3].pixels = (unsigned char*)malloc(32 * 32 * 4);
+            icons[3].width = icons[3].height = 32;
+            icons[4].pixels = (unsigned char*)malloc(48 * 48 * 4);
+            icons[4].width = icons[4].height = 48;
+            icons[5].pixels = (unsigned char*)malloc(64 * 64 * 4);
+            icons[5].width = icons[5].height = 64;
+            icons[6].pixels = (unsigned char*)malloc(96 * 96 * 4);
+            icons[6].width = icons[6].height = 96;
+            icons[7].pixels = (unsigned char*)malloc(128 * 128 * 4);
+            icons[7].width = icons[7].height = 128;
+            icons[8].pixels = (unsigned char*)malloc(196 * 196 * 4);
+            icons[8].width = icons[8].height = 196;
+            icons[9].pixels = (unsigned char*)malloc(256 * 256 * 4);
+            icons[9].width = icons[9].height = 256;
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[1].pixels, 16, 16, 16 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[2].pixels, 24, 24, 24 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[3].pixels, 32, 32, 32 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[4].pixels, 48, 48, 48 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[5].pixels, 64, 64, 64 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[6].pixels, 96, 96, 96 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[7].pixels, 128, 128, 128 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[8].pixels, 196, 196, 196 * 4, 4);
+            stbir_resize_uint8(icons[0].pixels, icons[0].width, icons[0].height, icons[0].width * 4, icons[9].pixels, 256, 256, 256 * 4, 4);
+            glfwSetWindowIcon(window, 10, icons);
+            stbi_image_free(icons[0].pixels);
+            for (int i = 1; i < 10; i++) {
+                free(icons[i].pixels);
+            }
         }
 
         // Add callback for max/min if GLFW supports it
@@ -351,8 +434,12 @@ namespace backend {
         if (fullScreen) {
             flog::info("Fullscreen: ON");
             saveWindowedGeometry();
-            const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-            glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
+            if (!enterFullscreenOnBestMonitor()) {
+                fullScreen = false;
+                core::configManager.acquire();
+                core::configManager.conf["fullscreen"] = false;
+                core::configManager.release();
+            }
         }
 
         // Everything went according to plan
@@ -393,7 +480,11 @@ namespace backend {
     }
 
     void setMouseScreenPos(double x, double y) {
-        // Tell GLFW to move the cursor and then manually fire the event
+        // Wayland only permits client-side cursor positioning while the cursor
+        // is disabled (relative-pointer mode). Do not issue an unsupported warp.
+        if (isWaylandPlatform() && glfwGetInputMode(window, GLFW_CURSOR) != GLFW_CURSOR_DISABLED) {
+            return;
+        }
         glfwSetCursorPos(window, x, y);
         ImGui_ImplGlfw_CursorPosCallback(window, x, y);
     }
@@ -421,17 +512,17 @@ namespace backend {
             glfwGetWindowSize(window, &_winWidth, &_winHeight);
 
             if (ImGui::IsKeyPressed(GLFW_KEY_F11)) {
-                fullScreen = !fullScreen;
-                if (fullScreen) {
+                if (!fullScreen) {
                     flog::info("Fullscreen: ON");
                     saveWindowedGeometry();
-                    const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-                    glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
+                    if (!enterFullscreenOnBestMonitor()) { continue; }
+                    fullScreen = true;
                     core::configManager.acquire();
                     core::configManager.conf["fullscreen"] = true;
                     core::configManager.release();
                 }
                 else {
+                    fullScreen = false;
                     flog::info("Fullscreen: OFF");
                     if (isWaylandPlatform()) {
                         // Wayland does not provide global window coordinates;

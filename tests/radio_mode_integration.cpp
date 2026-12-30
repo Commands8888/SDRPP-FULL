@@ -1,6 +1,7 @@
 // Test-only module: drives the real Radio interface from the GUI thread.
 // It is compiled into a temporary directory, never installed in packages.
 #include <core.h>
+#include <imgui.h>
 #include <gui/gui.h>
 #include <radio_interface.h>
 #include <signal_path/signal_path.h>
@@ -18,6 +19,7 @@
 #include <vector>
 #include <ctime>
 #include <cstdlib>
+#include <cstring>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -102,6 +104,7 @@ public:
         const int ids[] = {0, 1, 2, 3, 7, 6, 4, 5, 8, 0x1301, 0x1302};
         nrTest = std::getenv("SDRPP_TEST_NR") != nullptr;
         continuityTest=std::getenv("SDRPP_TEST_CONTINUITY")!=nullptr;
+        windowTest=std::getenv("SDRPP_TEST_WINDOW_INTERACTIONS")!=nullptr;
         if(continuityTest) sequence.assign(std::begin(ids),std::end(ids));
         else for (int round = 0; round < (nrTest ? 1 : 4); ++round)
             for (int from : ids)
@@ -231,8 +234,101 @@ private:
         if(dropped) fail("IQ packet loss during steady continuity test");
         ++position;qualityConfigured=false;
     }
+    void checkWindowIntegration() {
+        GLFWwindow* current = glfwGetCurrentContext();
+        if (current == nullptr) fail("GLFW context missing during window integration test");
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::now();
+
+        if (!windowTestStarted) {
+            if (glfwGetWindowAttrib(current, GLFW_DECORATED) != GLFW_TRUE)
+                fail("GLFW window decoration hint is not enabled");
+            if (glfwGetWindowAttrib(current, GLFW_RESIZABLE) != GLFW_TRUE)
+                fail("GLFW window resizability is not enabled");
+
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+            const bool wayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+            const bool cursorWarpAdvertised =
+                (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) != 0;
+            if (wayland && cursorWarpAdvertised)
+                fail("ImGui advertised unsupported global cursor positioning on Wayland");
+            if (!wayland && !cursorWarpAdvertised)
+                fail("ImGui did not advertise cursor positioning on a supported desktop backend");
+#endif
+
+            const char* clipboardMarker = "SDRPP-FULL native display integration";
+            glfwSetClipboardString(current, clipboardMarker);
+            const char* clipboardValue = glfwGetClipboardString(current);
+            if (clipboardValue == nullptr || std::strcmp(clipboardValue, clipboardMarker) != 0)
+                fail("GLFW clipboard round-trip failed");
+
+            glfwSetWindowSize(current, 900, 600);
+            windowTestStarted = true;
+            windowStage = 1;
+            windowStageAt = now;
+            return;
+        }
+
+        auto timedOut = [&]() {
+            return now - windowStageAt > std::chrono::seconds(5);
+        };
+        int width = 0, height = 0;
+        glfwGetWindowSize(current, &width, &height);
+        switch (windowStage) {
+            case 1:
+                if (width == 900 && height == 600) {
+                    glfwMaximizeWindow(current);
+                    windowStage = 2;
+                    windowStageAt = now;
+                }
+                else if (timedOut()) fail("window resize request was not applied");
+                break;
+            case 2:
+                if (glfwGetWindowAttrib(current, GLFW_MAXIMIZED) == GLFW_TRUE) {
+                    glfwRestoreWindow(current);
+                    windowStage = 3;
+                    windowStageAt = now;
+                }
+                else if (timedOut()) fail("window maximize request was not applied by the window manager");
+                break;
+            case 3:
+                if (glfwGetWindowAttrib(current, GLFW_MAXIMIZED) == GLFW_FALSE) {
+                    GLFWmonitor* target = glfwGetPrimaryMonitor();
+                    const GLFWvidmode* mode = target ? glfwGetVideoMode(target) : nullptr;
+                    if (target == nullptr || mode == nullptr) fail("no monitor/video mode available for fullscreen test");
+                    glfwSetWindowMonitor(current, target, 0, 0, mode->width, mode->height, mode->refreshRate);
+                    windowStage = 4;
+                    windowStageAt = now;
+                }
+                else if (timedOut()) fail("window restore request was not applied");
+                break;
+            case 4:
+                if (glfwGetWindowMonitor(current) != nullptr) {
+                    if (glfwGetWindowMonitor(current) != glfwGetPrimaryMonitor())
+                        fail("fullscreen was attached to an unexpected monitor");
+                    glfwSetWindowMonitor(current, nullptr, 0, 0, 900, 600, GLFW_DONT_CARE);
+                    windowStage = 5;
+                    windowStageAt = now;
+                }
+                else if (timedOut()) fail("fullscreen transition was not acknowledged by the display backend");
+                break;
+            case 5:
+                if (glfwGetWindowMonitor(current) == nullptr && width == 900 && height == 600) {
+                    std::puts("OK: window integration resize, maximize/restore, fullscreen/restore, decorations and clipboard");
+                    std::fflush(stdout);
+                    finished = true;
+                    glfwSetWindowShouldClose(current, GLFW_TRUE);
+                }
+                else if (timedOut()) fail("windowed geometry was not restored after fullscreen");
+                break;
+            default:
+                fail("invalid window integration test stage");
+        }
+    }
+
     void frame() {
         if (finished) return;
+        if (windowTest) { checkWindowIntegration(); return; }
         if (!started) {
             if (!core::modComManager.interfaceExists("Radio")) fail("Radio interface missing");
             if (nrTest) {
@@ -344,6 +440,9 @@ private:
     bool started = false, finished = false;
     bool nrTest = false;
     bool continuityTest=false,qualityConfigured=false,qualityCollecting=false;
+    bool windowTest=false,windowTestStarted=false;
+    int windowStage=0;
+    std::chrono::steady_clock::time_point windowStageAt;
     uint64_t qualityFrames=0,qualityMissing=0,qualityFFT=0,lastQualityFFT=0,qualityDropped=0;
     long long qualityMaxFFTGap=0;
     std::chrono::steady_clock::time_point qualityModeAt,qualityAt,lastQualityFFTAt;

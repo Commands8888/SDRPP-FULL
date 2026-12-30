@@ -13,7 +13,8 @@ if [[ ! -f "$glfw_include/GLFW/glfw3.h" ]]; then
 fi
 variant=${2:-normal}
 display_backend=${3:-x11}
-case "$variant" in normal|nr|continuity) ;; *) exit 2 ;; esac
+case "$variant" in normal|nr|continuity|window) ;; *) exit 2 ;; esac
+if [ "$variant" = window ]; then export SDRPP_TEST_WINDOW_INTERACTIONS=1; fi
 case "$display_backend" in x11|wayland) ;; *) echo "ERROR: display backend must be x11 or wayland" >&2; exit 2 ;; esac
 if [ "$variant" = continuity ]; then export SDRPP_TEST_CONTINUITY=1; fi
 if [ "$display_backend" = wayland ] && { [ -z "${WAYLAND_DISPLAY:-}" ] || [ -z "${XDG_RUNTIME_DIR:-}" ]; }; then
@@ -27,7 +28,7 @@ c++ -std=c++17 -O2 -fPIC -shared -I"$repo_root/core/src" -I"$repo_root/core/src/
     "$repo_root/tests/radio_mode_integration.cpp" -L"$build" -lsdrpp_full_core -lvolk -pthread \
     -Wl,-rpath,"$build" -o "$tmp/modules/mode_integration.so"
 ln -s "$build/decoder_modules/radio/radio.so" "$tmp/modules/radio.so"
-if [ "$variant" != normal ]; then
+if [ "$variant" = nr ] || [ "$variant" = continuity ]; then
     ln -s "$build/misc_modules/noise_reduction_logmmse/noise_reduction_logmmse.so" "$tmp/modules/noise_reduction_logmmse.so"
 fi
 cat > "$tmp/config/config.json" <<EOF
@@ -44,7 +45,7 @@ cat > "$tmp/config/config.json" <<EOF
   "windowSize": {"w": 1280, "h": 720}
 }
 EOF
-if [ "$variant" != normal ]; then
+if [ "$variant" = nr ] || [ "$variant" = continuity ]; then
     python3 - "$tmp/config/config.json" <<'PY'
 import json,sys
 path=sys.argv[1]
@@ -63,6 +64,10 @@ if [ "$display_backend" = wayland ]; then
     env -u APPDIR -u DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
         timeout --signal=TERM --kill-after=5 180s \
         stdbuf -oL "$build/sdrpp-full" --root "$tmp/config" > "$tmp/gui.log" 2>&1 || status=$?
+elif [ "${SDRPP_TEST_USE_EXISTING_X11_DISPLAY:-0}" = "1" ]; then
+    env -u APPDIR -u WAYLAND_DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
+        timeout --signal=TERM --kill-after=5 180s \
+        stdbuf -oL "$build/sdrpp-full" --root "$tmp/config" > "$tmp/gui.log" 2>&1 || status=$?
 else
     env -u APPDIR -u WAYLAND_DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
         timeout --signal=TERM --kill-after=5 180s xvfb-run -e /dev/stderr -a -s '-screen 0 1280x720x24' \
@@ -72,6 +77,7 @@ expected_platform='GLFW platform selected: X11'
 if [ "$display_backend" = wayland ]; then expected_platform='GLFW platform selected: Wayland'; fi
 expected='OK: GUI RadioModule all 110 directed pairs'
 if [ "$variant" = continuity ]; then expected='OK: GUI continuity checked nine analog modes'; fi
+if [ "$variant" = window ]; then expected='OK: window integration resize, maximize/restore, fullscreen/restore, decorations and clipboard'; fi
 scale_check=0
 if [ -n "${SDRPP_EXPECT_CONTENT_SCALE:-}" ] || [ -n "${SDRPP_EXPECT_FRAMEBUFFER_SCALE:-}" ]; then
     python3 - "$tmp/gui.log" "${SDRPP_EXPECT_CONTENT_SCALE:-}" "${SDRPP_EXPECT_LAYOUT_SCALE:-}" \
@@ -116,7 +122,14 @@ if expected_framebuffer:
         sys.exit(1)
 PY
 fi
-if [ "$status" -ne 0 ] || [ "$scale_check" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log"; then
+unsupported_wayland_api=0
+if [ "$display_backend" = wayland ] &&
+   grep -Eq 'Wayland: The platform does not support setting the (window icon|cursor position)' "$tmp/gui.log"; then
+    unsupported_wayland_api=1
+    echo "ERROR: unsupported GLFW Wayland operation was attempted" >&2
+fi
+if [ "$status" -ne 0 ] || [ "$scale_check" -ne 0 ] || [ "$unsupported_wayland_api" -ne 0 ] ||
+   ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$expected_platform" "$tmp/gui.log"; then
     tail -n 90 "$tmp/gui.log" >&2
     echo "---- GLFW / display / DPI diagnostics ----" >&2
     grep -Ei 'GLFW|Wayland|X11|content scale|framebuffer scale|UI scale|DPI|display|platform' "$tmp/gui.log" | tail -n 60 >&2 || true
@@ -143,7 +156,9 @@ if [ "$display_backend" = wayland ]; then
     grep -F 'GLFW framebuffer scale:' "$tmp/gui.log"
     grep -F 'UI scale:' "$tmp/gui.log"
 fi
-if [ "$variant" = continuity ]; then
+if [ "$variant" = window ]; then
+    grep -F "$expected" "$tmp/gui.log"
+elif [ "$variant" = continuity ]; then
     grep -E 'GUI continuity mode=|OK: GUI continuity' "$tmp/gui.log"
 else
     grep -F 'OK: GUI RadioModule' "$tmp/gui.log"

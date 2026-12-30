@@ -56,6 +56,13 @@ jobs:
             print(f"OK: {len(ham)} HAM entries and dedicated Brazilian PX category in Geral.json")
             PY
 
+    test_monitor_selection:
+        runs-on: ubuntu-latest
+        steps:
+        - uses: actions/checkout@v5
+        - name: Test multi-monitor selection geometry
+          run: bash scripts/test_monitor_selection.sh
+
     test_waterfall_ring_buffer:
         runs-on: ubuntu-latest
         steps:

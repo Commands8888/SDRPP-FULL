@@ -21,7 +21,7 @@ if [ "${BUILD_DSD:-false}" = "true" ]; then
     DSD_CMAKE_ARG="-DOPT_BUILD_DSD=ON"
 fi
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
-    MODE_TEST_APT="xvfb xauth libgl1-mesa-dri python3 gdb weston"
+    MODE_TEST_APT="xvfb xauth libgl1-mesa-dri python3 gdb weston openbox x11-utils"
 fi
 if [ "$CURL_SOURCE" = "bundled" ]; then
     EXTRA_APT="${EXTRA_APT:-} libssl-dev"
@@ -88,6 +88,7 @@ if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
     bash ../scripts/test_radio_gui_modes.sh "$PWD"
     bash ../scripts/test_radio_gui_modes.sh "$PWD" nr
     bash ../scripts/test_radio_gui_modes.sh "$PWD" continuity
+    bash ../scripts/test_x11_window_manager.sh "$PWD"
     bash ../scripts/test_wayland_backend.sh "$PWD"
     bash ../scripts/test_noise_reduction.sh "$PWD"
     bash ../scripts/test_audio_flow.sh "$PWD" memory

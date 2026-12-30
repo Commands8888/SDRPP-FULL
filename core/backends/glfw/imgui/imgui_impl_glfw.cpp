@@ -64,6 +64,16 @@
 
 // GLFW
 #include <GLFW/glfw3.h>
+
+static bool ImGui_ImplGlfw_IsWaylandPlatform()
+{
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+    return glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+    return false;
+#endif
+}
+
 #ifdef _WIN32
 #undef APIENTRY
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -432,7 +442,10 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
     io.BackendPlatformUserData = (void*)bd;
     io.BackendPlatformName = "imgui_impl_glfw";
     io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;         // We can honor GetMouseCursor() values (optional)
-    io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;          // We can honor io.WantSetMousePos requests (optional, rarely used)
+    // Global cursor warping is not part of the Wayland protocol. Do not
+    // advertise a capability that GLFW cannot provide in a normal pointer mode.
+    if (!ImGui_ImplGlfw_IsWaylandPlatform())
+        io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;
 
     bd->Window = window;
     bd->Time = 0.0;
@@ -522,7 +535,7 @@ static void ImGui_ImplGlfw_UpdateMouseData()
     if (is_app_focused)
     {
         // (Optional) Set OS mouse position from Dear ImGui if requested (rarely used, only when ImGuiConfigFlags_NavEnableSetMousePos is enabled by user)
-        if (io.WantSetMousePos)
+        if (io.WantSetMousePos && !ImGui_ImplGlfw_IsWaylandPlatform())
             glfwSetCursorPos(bd->Window, (double)io.MousePos.x, (double)io.MousePos.y);
 
         // (Optional) Fallback to provide mouse position when focused (ImGui_ImplGlfw_CursorPosCallback already provides this when hovered or captured)
