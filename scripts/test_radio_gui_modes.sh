@@ -83,6 +83,9 @@ if [ "$status" -ne 0 ] || ! grep -qF "$expected" "$tmp/gui.log" || ! grep -qF "$
    { [ -n "$expected_scale_line" ] && ! grep -qF "UI scale: ${expected_scale_line}" "$tmp/gui.log" && ! grep -qF "Effective DPI scales: ${expected_scale_line}" "$tmp/gui.log"; } ||
    { [ -n "$expected_framebuffer_scale" ] && ! grep -qF "GLFW framebuffer scale: x=${expected_framebuffer_scale}, y=${expected_framebuffer_scale}" "$tmp/gui.log"; }; then
     tail -n 90 "$tmp/gui.log" >&2
+    echo "---- GLFW / display / DPI diagnostics ----" >&2
+    grep -Ei 'GLFW|Wayland|X11|content scale|framebuffer scale|UI scale|DPI|display|platform' "$tmp/gui.log" | tail -n 60 >&2 || true
+    echo "---- end diagnostics ----" >&2
     if { [ "$status" -eq 139 ] || [ "$status" -eq 134 ]; } && command -v gdb >/dev/null; then
         if [ "$display_backend" = wayland ]; then
             env -u APPDIR -u DISPLAY LD_LIBRARY_PATH="$build:${LD_LIBRARY_PATH:-}" LIBGL_ALWAYS_SOFTWARE=1 \
