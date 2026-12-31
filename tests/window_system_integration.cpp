@@ -152,18 +152,25 @@ int main(int argc, char** argv) {
         std::cout << '\n';
     }
 
+    std::cout << "STEP: applying X11/Wayland window hints" << std::endl;
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
+    std::cout << "STEP: entering glfwCreateWindow (800x600)" << std::endl;
     GLFWwindow* window = glfwCreateWindow(800, 600, "SDRPP-FULL window-system test", nullptr, nullptr);
+    std::cout << "STEP: glfwCreateWindow returned " << (window ? "a valid window" : "nullptr") << std::endl;
     if (!window) {
         std::cerr << "ERROR: GLFW window creation failed\n";
         glfwTerminate();
         return 1;
     }
+    std::cout << "STEP: entering glfwMakeContextCurrent" << std::endl;
     glfwMakeContextCurrent(window);
+    std::cout << "STEP: glfwMakeContextCurrent returned" << std::endl;
     glfwSwapInterval(0);
+    std::cout << "STEP: glfwSwapInterval returned" << std::endl;
     glfwPollEvents();
+    std::cout << "STEP: initial glfwPollEvents returned" << std::endl;
 
     float windowScaleX = 1.0f, windowScaleY = 1.0f;
     glfwGetWindowContentScale(window, &windowScaleX, &windowScaleY);
