@@ -199,6 +199,7 @@ static GLFWbool waitForX11Event(double* timeout)
 static GLFWbool waitForX11SocketEvent(double* timeout)
 {
     struct pollfd fd = { ConnectionNumber(_glfw.x11.display), POLLIN };
+    XFlush(_glfw.x11.display);
     return _glfwPollPOSIX(&fd, 1, timeout);
 }
 ]=])
