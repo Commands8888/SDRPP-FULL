@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 #include <mutex>
+#include <chrono>
 #include <cmath>
 #include <gui/widgets/bandplan.h>
 #include <imgui/imgui.h>
@@ -236,6 +237,19 @@ namespace ImGui {
         bool waterfallUpdate = false;
         bool waterfallRebuildPending = false;
         bool waterfallTextureFullUpdate = true;
+        bool waterfallRebuildActive = false;
+        std::chrono::steady_clock::time_point waterfallRebuildRequestedAt;
+        int waterfallRebuildInitialCount = 0;
+        int waterfallRebuildProcessedRows = 0;
+        int waterfallRebuildStartLine = 0;
+        int waterfallRebuildDrawDataStart = 0;
+        int waterfallRebuildDrawDataSize = 0;
+        int waterfallRebuildNewFrameCount = 0;
+        int waterfallRebuildLiveHead = 0;
+        int waterfallRebuildLiveCount = 0;
+        std::vector<uint32_t> waterfallRebuildPixels;
+        std::vector<uint32_t> waterfallRebuildLiveRows;
+        std::vector<float> waterfallRebuildTempData;
         int waterfallHead = 0;
         std::vector<int> waterfallDirtyRows;
         std::vector<unsigned char> waterfallRowDirty;
