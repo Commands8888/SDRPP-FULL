@@ -103,12 +103,11 @@ GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle)
     return (GLFWmonitor*) window->wl.outputScales[window->wl.outputScaleCount - 1].monitor;
 }
 ]=])
-    set(_wayland_guard "#endif // _GLFW_WAYLAND")
-    string(FIND "${_window}" "${_wayland_guard}" _wayland_guard_pos)
-    if (_wayland_guard_pos EQUAL -1)
-        message(FATAL_ERROR "Could not locate GLFW 3.5.1 Wayland source guard")
-    endif ()
-    string(REPLACE "${_wayland_guard}" "${_api}\n\n${_wayland_guard}" _window "${_window}")
+    string(APPEND _window "\n\n${_api}\n")
+endif ()
+string(FIND "${_window}" "GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor" _api_verified)
+if (_api_verified EQUAL -1)
+    message(FATAL_ERROR "Failed to insert the SDR++ Wayland active-output query into GLFW")
 endif ()
 file(WRITE "${_window_source}" "${_window}")
 
