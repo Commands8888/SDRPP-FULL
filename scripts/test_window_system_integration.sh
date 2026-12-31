@@ -33,6 +33,46 @@ case "$backend" in
         done
         tmp=$(mktemp -d)
         trap 'rm -rf "$tmp"' EXIT
+
+        # Reproduce the GLFW 3.5.1 hang with a WM that accepts SubstructureRedirect
+        # but deliberately never maps the client's visible window.
+        cc -std=c11 -Wall -Wextra -Werror "$repo_root/tests/x11_unmapped_wm.c" \
+            -lX11 -o "$tmp/x11_unmapped_wm"
+        echo "Running bounded GLFW X11 no-map regression test"
+        timeout --signal=TERM --kill-after=5 10s xvfb-run -a -s '-screen 0 1280x720x24' \
+            bash -c '
+                set -euo pipefail
+                wm=$1
+                binary=$2
+                log=$3
+                "$wm" >"$log" 2>&1 &
+                wm_pid=$!
+                cleanup() {
+                    kill "$wm_pid" 2>/dev/null || true
+                    wait "$wm_pid" 2>/dev/null || true
+                }
+                trap cleanup EXIT
+                ready=0
+                for _ in $(seq 1 100); do
+                    if grep -q "^READY$" "$log"; then
+                        ready=1
+                        break
+                    fi
+                    if ! kill -0 "$wm_pid" 2>/dev/null; then
+                        break
+                    fi
+                    sleep 0.05
+                done
+                if [ "$ready" -ne 1 ]; then
+                    cat "$log" >&2
+                    echo "ERROR: non-mapping X11 test WM did not become ready" >&2
+                    exit 1
+                fi
+                timeout --signal=TERM --kill-after=2 4s \
+                    stdbuf -oL -eL env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 \
+                    "$binary" x11-unmapped
+            ' _ "$tmp/x11_unmapped_wm" "$binary" "$tmp/unmapped_wm.log"
+
         echo "Running native X11 window-system integration test (90-second hard timeout)"
         timeout --signal=TERM --kill-after=5 90s xvfb-run -a -s '-screen 0 1280x720x24' bash -c '
             set -euo pipefail
