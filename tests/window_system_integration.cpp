@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
     const bool interactiveWayland = argc == 3 && std::strcmp(argv[2], "interactive") == 0;
     if ((!expectWayland && !expectUnmappedX11 && std::strcmp(argv[1], "x11") != 0) ||
         (argc == 3 && !interactiveWayland)) {
-        std::cerr << "ERROR: expected x11, wayland, or wayland interactive\n";
+        std::cerr << "ERROR: expected x11, x11-unmapped, wayland, or wayland interactive\n";
         return 2;
     }
 
