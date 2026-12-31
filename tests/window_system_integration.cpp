@@ -111,8 +111,9 @@ int main(int argc, char** argv) {
     }
 
     const bool expectWayland = std::strcmp(argv[1], "wayland") == 0;
+    const bool expectUnmappedX11 = std::strcmp(argv[1], "x11-unmapped") == 0;
     const bool interactiveWayland = argc == 3 && std::strcmp(argv[2], "interactive") == 0;
-    if ((!expectWayland && std::strcmp(argv[1], "x11") != 0) ||
+    if ((!expectWayland && !expectUnmappedX11 && std::strcmp(argv[1], "x11") != 0) ||
         (argc == 3 && !interactiveWayland)) {
         std::cerr << "ERROR: expected x11, wayland, or wayland interactive\n";
         return 2;
@@ -122,6 +123,39 @@ int main(int argc, char** argv) {
     if (!glfwInit()) {
         std::cerr << "ERROR: glfwInit failed\n";
         return 1;
+    }
+
+    if (expectUnmappedX11) {
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+        if (glfwGetPlatform() != GLFW_PLATFORM_X11) {
+            std::cerr << "ERROR: the unmapped-window regression test did not select X11\n";
+            glfwTerminate();
+            return 1;
+        }
+#endif
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+        glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+        const auto started = std::chrono::steady_clock::now();
+        GLFWwindow* window = glfwCreateWindow(
+            640, 480, "SDRPP-FULL unmapped X11 regression", nullptr, nullptr);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        if (!window) {
+            std::cerr << "ERROR: GLFW could not create the X11 window under the non-mapping WM\n";
+            glfwTerminate();
+            return 1;
+        }
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        if (elapsed > 1500) {
+            std::cerr << "ERROR: glfwCreateWindow exceeded the 1500 ms bound ("
+                      << elapsed << " ms) when the WM withheld MapRequest handling\n";
+            return 1;
+        }
+        std::cout << "OK: GLFW X11 window creation returned in " << elapsed
+                  << " ms when the WM withheld MapRequest handling\n";
+        return 0;
     }
 
     bool ok = true;
