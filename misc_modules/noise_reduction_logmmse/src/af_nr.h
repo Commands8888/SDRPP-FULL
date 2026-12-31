@@ -33,10 +33,14 @@ namespace dsp {
             if (sampleRate > 0) { targetSampleRate.store(sampleRate, std::memory_order_relaxed); }
         }
 
-        void doStart() override {
-            resetRequested = true;
-            Processor::doStart();
+        void setAllowed(bool value) {
+            bool previous = allowed.exchange(value, std::memory_order_acq_rel);
+            if (previous != value) { resetRequested.store(true, std::memory_order_release); }
         }
+
+        // The Radio AF chain is restarted when the demodulator changes.
+        // Keep OMLSA history across same-rate restarts; resetRequested is
+        // raised on first use, sample-rate changes, and explicit NR toggles.
 
         void process(const stereo_t* readBuf, int count, stereo_t* writeBuf, int& wrote) {
             wrote = 0;
@@ -47,10 +51,10 @@ namespace dsp {
                 return;
             }
             int rate = targetSampleRate.load(std::memory_order_relaxed);
-            if (rate != appliedSampleRate || resetRequested) {
+            const bool reset = resetRequested.exchange(false, std::memory_order_acq_rel);
+            if (rate != appliedSampleRate || reset) {
                 omlsa_mcra.setSampleRate(rate);
                 appliedSampleRate = rate;
-                resetRequested = false;
                 buffer.clear();
                 scale = 32767.0f;
             }
@@ -115,7 +119,7 @@ namespace dsp {
     private:
         std::vector<short> processIn, processOut;
         float scale = 32767.0f;
-        bool resetRequested = true; // DSP-thread owned, set before starting it
+        std::atomic<bool> resetRequested { true };
     };
 
 }

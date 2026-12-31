@@ -102,7 +102,7 @@ private:
         bool afnr2 = false;
         if (config.conf.contains("AF_NR2_" + instanceName)) afnr2 = config.conf["AF_NR2_" + instanceName];
         config.release(true);
-        afnromlsa->allowed = afnr2;
+        afnromlsa->setAllowed(afnr2);
 
         // Only splice the block into the running AF chain when the feature is
         // on; a merely added block costs nothing. Toggled live by the checkbox.
@@ -254,7 +254,7 @@ private:
             v->setAudioSampleRate((int)sigpath::sinkManager.getStreamSampleRate(k));
             bool allowed = v->allowed.load(std::memory_order_relaxed);
             if (ImGui::Checkbox(("Audio NR (OMLSA) " + k + "##_radio_omlsa_nr_" + k).c_str(), &allowed)) {
-                v->allowed.store(allowed, std::memory_order_relaxed);
+                v->setAllowed(allowed);
                 core::modComManager.callInterface(k, allowed ? RADIO_IFACE_CMD_ENABLE_IN_AFCHAIN : RADIO_IFACE_CMD_DISABLE_IN_AFCHAIN, v.get(), NULL);
                 // Disabling joins the block's worker thread, so the buffer can
                 // be cleared here; otherwise stale audio would flush on re-enable.
