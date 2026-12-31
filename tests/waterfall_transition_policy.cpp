@@ -24,6 +24,10 @@ int main() {
     assert(blend(-100.0f, 0.0f, 0.5f) == -50.0f);
     assert(blend(-100.0f, 0.0f, 1.0f) == 0.0f);
 
-    std::puts("OK: smooth transition easing and FFT trace interpolation");
+    assert(durationForViewChange(false) == WATERFALL_TRANSITION_MS);
+    assert(durationForViewChange(true) == WATERFALL_ZOOM_TRANSITION_MS);
+    assert(WATERFALL_ZOOM_TRANSITION_MS == 360);
+
+    std::puts("OK: eased Waterfall zoom crossfade and FFT trace interpolation");
     return 0;
 }

@@ -184,6 +184,8 @@ namespace ImGui {
         transitionTextureHead = 0;
         waterfallTransitionActive = false;
         waterfallTransitionPending = false;
+        waterfallRebuildForView = false;
+        waterfallTransitionDurationMs = waterfall_transition_policy::WATERFALL_TRANSITION_MS;
         waterfallTextureFullUpdate = true;
     }
 
@@ -355,7 +357,8 @@ namespace ImGui {
             if (waterfallTransitionActive) {
                 const float elapsedMs = std::chrono::duration<float, std::milli>(
                     std::chrono::steady_clock::now() - waterfallTransitionStart).count();
-                const float progress = elapsedMs / (float)waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+                const float progress = elapsedMs / (float)std::max(
+                    1, waterfallTransitionDurationMs);
                 const float alpha = waterfall_transition_policy::smoothstep(progress);
                 drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255));
                 drawTexture(transitionTextureId, transitionTextureHead,
@@ -365,6 +368,7 @@ namespace ImGui {
                     std::swap(textureId, transitionTextureId);
                     std::swap(textureHead, transitionTextureHead);
                     waterfallTransitionActive = false;
+                    waterfallTransitionDurationMs = waterfall_transition_policy::WATERFALL_TRANSITION_MS;
                 }
             }
             else {
@@ -883,7 +887,10 @@ namespace ImGui {
 
         // A new view invalidates an in-progress rebuild. The next draw starts
         // from the final view after the interaction has settled.
-        if (viewBandwidth != lastFFTViewBandwidth || viewOffset != lastFFTViewOffset) {
+        const bool viewChanged = viewBandwidth != lastFFTViewBandwidth
+                               || viewOffset != lastFFTViewOffset;
+        if (viewChanged) {
+            waterfallRebuildForView = true;
             updateFFTViewForCurrentView();
         }
         waterfallRebuildActive = false;
@@ -1080,6 +1087,10 @@ namespace ImGui {
         waterfallTransitionPending = textureWidth == dataWidth
                                   && textureHeight == waterfallHeight
                                   && textureId != 0 && transitionTextureId != 0;
+        waterfallTransitionDurationMs = waterfallTransitionPending
+            ? waterfall_transition_policy::durationForViewChange(waterfallRebuildForView)
+            : waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+        waterfallRebuildForView = false;
         std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
         waterfallDirtyRows.clear();
         waterfallTextureFullUpdate = true;
