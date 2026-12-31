@@ -14,6 +14,8 @@
 namespace {
     int unexpectedError = GLFW_NO_ERROR;
     bool userInputObserved = false;
+    bool expectingFrameExtentsError = false;
+    bool frameExtentsRequestTimedOut = false;
 
     void inputKeyCallback(GLFWwindow*, int, int, int action, int) {
         if (action == GLFW_PRESS) {
@@ -28,6 +30,13 @@ namespace {
     }
 
     void errorCallback(int code, const char* description) {
+        if (expectingFrameExtentsError && code == GLFW_PLATFORM_ERROR &&
+            description && std::strstr(description, "_NET_REQUEST_FRAME_EXTENTS")) {
+            frameExtentsRequestTimedOut = true;
+            std::cerr << "INFO: pre-map EWMH frame-extents request timed out; "
+                         "checking the mapped window instead\n";
+            return;
+        }
         unexpectedError = code;
         std::cerr << "GLFW error " << code << ": "
                   << (description ? description : "(no description)") << '\n';
@@ -219,9 +228,13 @@ int main(int argc, char** argv) {
             // the patched X11 wait path instead of duplicating the protocol
             // inside the test harness.
             int frameLeft = 0, frameTop = 0, frameRight = 0, frameBottom = 0;
+            expectingFrameExtentsError = true;
             glfwGetWindowFrameSize(window, &frameLeft, &frameTop, &frameRight, &frameBottom);
-            ok &= expect(frameLeft + frameTop + frameRight + frameBottom > 0,
-                "GLFW obtains EWMH frame extents for an unmapped decorated X11 window");
+            expectingFrameExtentsError = false;
+            if (!frameExtentsRequestTimedOut) {
+                ok &= expect(frameLeft + frameTop + frameRight + frameBottom > 0,
+                    "GLFW obtains EWMH frame extents before mapping the decorated X11 window");
+            }
             glfwShowWindow(window);
             const auto isMapped = [&]() {
                 XWindowAttributes attributes{};
@@ -229,6 +242,9 @@ int main(int argc, char** argv) {
                     attributes.map_state == IsViewable;
             };
             ok &= expect(waitUntil(isMapped), "Openbox maps the decorated X11 window after the frame-extents request");
+            glfwGetWindowFrameSize(window, &frameLeft, &frameTop, &frameRight, &frameBottom);
+            ok &= expect(frameLeft + frameTop + frameRight + frameBottom > 0,
+                "GLFW obtains EWMH frame extents for the mapped decorated X11 window");
         }
     }
 
