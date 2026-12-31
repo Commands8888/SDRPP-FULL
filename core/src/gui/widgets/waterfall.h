@@ -320,6 +320,7 @@ namespace ImGui {
         float* smoothingBuf = NULL;
         std::vector<float> fftViewDisplay;
         std::vector<float> fftTransitionFrom;
+        std::vector<float> fftHoldTransitionFrom;
         bool fftViewDisplayValid = false;
         bool fftViewTransitionActive = false;
         std::chrono::steady_clock::time_point fftViewTransitionStart;

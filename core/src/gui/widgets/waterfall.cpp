@@ -304,7 +304,12 @@ namespace ImGui {
                 fftHoldTracePoints.resize((size_t)dataWidth);
             }
             for (int i = 0; i < dataWidth; i++) {
-                double yPos = fftAreaMax.y - ((latestFFTHold[i] - fftMin) * scaleFactor);
+                float holdSample = latestFFTHold[i];
+                if (drawFFTTransition && fftHoldTransitionFrom.size() == (size_t)dataWidth) {
+                    holdSample = waterfall_transition_policy::blend(
+                        fftHoldTransitionFrom[(size_t)i], holdSample, fftTransitionAlpha);
+                }
+                double yPos = fftAreaMax.y - ((holdSample - fftMin) * scaleFactor);
                 yPos = std::clamp<double>(yPos, fftAreaMin.y + 1, fftAreaMax.y);
                 fftHoldTracePoints[i] = ImVec2(fftAreaMin.x + i, roundf((float)yPos));
             }
@@ -953,9 +958,20 @@ namespace ImGui {
         fftViewTransitionActive = true;
         fftViewTransitionStart = std::chrono::steady_clock::now();
 
-        // Peak hold is pixel-positioned. Rebase it to the current view instead
-        // of displaying peaks at stale screen coordinates after zoom or pan.
+        // Peak hold is pixel-positioned. Capture its current screen image and
+        // rebase it to the current view using the same transition as the trace.
         if (fftHold && latestFFTHold != NULL) {
+            if (fftHoldTransitionFrom.size() != (size_t)dataWidth) {
+                fftHoldTransitionFrom.resize((size_t)dataWidth);
+            }
+            for (int i = 0; i < dataWidth; i++) {
+                float displayedHold = latestFFTHold[i];
+                if (fftViewTransitionActive && fftHoldTransitionFrom.size() == (size_t)dataWidth) {
+                    displayedHold = waterfall_transition_policy::blend(
+                        fftHoldTransitionFrom[(size_t)i], displayedHold, currentAlpha);
+                }
+                fftHoldTransitionFrom[(size_t)i] = displayedHold;
+            }
             memcpy(latestFFTHold, fftViewDisplay.data(), (size_t)dataWidth * sizeof(float));
         }
     }
@@ -1326,6 +1342,7 @@ namespace ImGui {
         fftHoldTracePoints.resize((size_t)dataWidth);
         fftViewDisplay.assign((size_t)dataWidth, -1000.0f);
         fftTransitionFrom.assign((size_t)dataWidth, -1000.0f);
+        fftHoldTransitionFrom.assign((size_t)dataWidth, -1000.0f);
         fftViewDisplayValid = false;
         fftViewTransitionActive = false;
 

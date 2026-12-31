@@ -421,6 +421,8 @@ private:
         rtlsdr_set_freq_correction(_this->openDev, _this->ppm);
         if (!_this->applyDirectSamplingMode(_this->directSamplingMode, true)) {
             flog::error("RTL-SDR startup aborted because Direct Sampling could not be configured");
+            // A previous application session may have left GPIO0 asserted.
+            rtlsdr_set_bias_tee(_this->openDev, 0);
             rtlsdr_close(_this->openDev);
             _this->openDev = nullptr;
 #ifdef __ANDROID__
