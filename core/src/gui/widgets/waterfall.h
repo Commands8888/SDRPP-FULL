@@ -229,6 +229,7 @@ namespace ImGui {
         void onPositionChange();
         void onResize();
         void updateWaterfallFb();
+        void updateFFTViewForCurrentView();
         void rebuildWaterfallFb();
         void updateWaterfallTexture();
         void updateAllVFOs(bool checkRedrawRequired = false);
@@ -237,6 +238,9 @@ namespace ImGui {
         bool waterfallUpdate = false;
         bool waterfallRebuildPending = false;
         bool waterfallTextureFullUpdate = true;
+        bool waterfallTransitionPending = false;
+        bool waterfallTransitionActive = false;
+        std::chrono::steady_clock::time_point waterfallTransitionStart;
         bool waterfallRebuildActive = false;
         std::chrono::steady_clock::time_point waterfallRebuildRequestedAt;
         int waterfallRebuildInitialCount = 0;
@@ -266,7 +270,10 @@ namespace ImGui {
 
         ImGuiWindow* window;
 
-        GLuint textureId;
+        GLuint textureId = 0;
+        GLuint transitionTextureId = 0;
+        int textureHead = 0;
+        int transitionTextureHead = 0;
         int textureWidth = 0;
         int textureHeight = 0;
 
@@ -311,6 +318,14 @@ namespace ImGui {
         float* latestFFT = NULL;
         float* latestFFTHold = NULL;
         float* smoothingBuf = NULL;
+        std::vector<float> fftViewDisplay;
+        std::vector<float> fftTransitionFrom;
+        std::vector<float> fftHoldTransitionFrom;
+        bool fftViewDisplayValid = false;
+        bool fftViewTransitionActive = false;
+        std::chrono::steady_clock::time_point fftViewTransitionStart;
+        double lastFFTViewBandwidth = 0.0;
+        double lastFFTViewOffset = 0.0;
         std::vector<ImVec2> fftTracePoints;
         std::vector<ImVec2> fftHoldTracePoints;
         int currentFFTLine = 0;

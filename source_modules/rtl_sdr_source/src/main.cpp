@@ -421,6 +421,8 @@ private:
         rtlsdr_set_freq_correction(_this->openDev, _this->ppm);
         if (!_this->applyDirectSamplingMode(_this->directSamplingMode, true)) {
             flog::error("RTL-SDR startup aborted because Direct Sampling could not be configured");
+            // A previous application session may have left GPIO0 asserted.
+            rtlsdr_set_bias_tee(_this->openDev, 0);
             rtlsdr_close(_this->openDev);
             _this->openDev = nullptr;
 #ifdef __ANDROID__
@@ -463,6 +465,12 @@ private:
         rtlsdr_cancel_async(_this->openDev);
         if (_this->workerThread.joinable()) { _this->workerThread.join(); }
         _this->stream.clearWriteStop();
+        // The upstream close path deinitializes the tuner/baseband but does
+        // not clear GPIO0. Always remove Bias-T power before releasing USB;
+        // keep biasT as the user's per-device preference for the next start.
+        if (rtlsdr_set_bias_tee(_this->openDev, 0) < 0) {
+            flog::warn("RTL-SDR: failed to disable Bias-T before closing the device");
+        }
         rtlsdr_close(_this->openDev);
         if (auto dropped = _this->iqBuffer.droppedPackets()) {
             flog::warn("RTL-SDR: {0} IQ packets could not be processed in time", dropped);
@@ -608,11 +616,14 @@ private:
         
         if (_this->tunerAgc || _this->gainList.size() == 0) { SmGui::EndDisabled(); }
 
+        const bool previousBiasT = _this->biasT;
         if (SmGui::Checkbox(CONCAT("Bias T##_rtlsdr_rtl_biast_", _this->name), &_this->biasT)) {
-            if (_this->running) {
-                rtlsdr_set_bias_tee(_this->openDev, _this->biasT);
+            if (_this->running
+                && rtlsdr_set_bias_tee(_this->openDev, _this->biasT ? 1 : 0) < 0) {
+                _this->biasT = previousBiasT;
+                flog::warn("RTL-SDR: failed to change Bias-T state");
             }
-            if (_this->selectedDevName != "") {
+            else if (_this->selectedDevName != "") {
                 config.acquire();
                 config.conf["devices"][_this->selectedDevName]["biasT"] = _this->biasT;
                 config.release(true);
