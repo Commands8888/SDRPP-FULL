@@ -33,7 +33,8 @@ case "$backend" in
         done
         tmp=$(mktemp -d)
         trap 'rm -rf "$tmp"' EXIT
-        xvfb-run -a -s '-screen 0 1280x720x24' bash -c '
+        echo "Running native X11 window-system integration test (90-second hard timeout)"
+        timeout --signal=TERM --kill-after=5 90s xvfb-run -a -s '-screen 0 1280x720x24' bash -c '
             set -euo pipefail
             tmp=$1
             binary=$2
@@ -57,8 +58,9 @@ case "$backend" in
                 echo "ERROR: Openbox did not publish its EWMH root-window identity" >&2
                 exit 1
             fi
-            env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 "$binary" x11
+            stdbuf -oL -eL env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 "$binary" x11
         ' _ "$tmp" "$binary"
+        echo "OK: native X11 window-system integration test completed"
         ;;
     wayland)
         command -v weston >/dev/null 2>&1 || {
@@ -104,7 +106,8 @@ case "$backend" in
             echo "ERROR: Weston did not start" >&2
             exit 1
         fi
-        env -u DISPLAY LIBGL_ALWAYS_SOFTWARE=1 timeout --signal=TERM --kill-after=5 40s "$binary" wayland
+        echo "Running native Wayland window-system integration test (40-second application timeout)"
+        env -u DISPLAY LIBGL_ALWAYS_SOFTWARE=1 timeout --signal=TERM --kill-after=5 40s stdbuf -oL -eL "$binary" wayland
         ;;
     wayland-session)
         if [[ "${XDG_SESSION_TYPE:-}" != "wayland" || -z "${WAYLAND_DISPLAY:-}" ]]; then
