@@ -187,7 +187,9 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "STEP: applying X11/Wayland window hints" << std::endl;
-    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+    // X11 asks the WM for estimated frame extents while the window is still
+    // unmapped, as required by EWMH. Wayland windows are created visible.
+    glfwWindowHint(GLFW_VISIBLE, expectWayland ? GLFW_TRUE : GLFW_FALSE);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
     std::cout << "STEP: entering glfwCreateWindow (800x600)" << std::endl;
@@ -231,8 +233,36 @@ int main(int argc, char** argv) {
             XFree(protocols);
         }
         ok &= expect(hasDeleteWindowProtocol, "X11 window registers ICCCM WM_DELETE_WINDOW");
-        const auto hasOpenboxFrame = [&]() { return x11Display && x11Window && x11WindowHasFrameExtents(x11Display, x11Window); };
-        ok &= expect(waitUntil(hasOpenboxFrame), "Openbox publishes non-zero EWMH frame extents for decorated window");
+
+        // EWMH requires clients to request estimated frame extents while the
+        // window is unmapped; relying on the WM to publish them spontaneously
+        // after mapping is not a valid conformance test.
+        const Atom requestFrameExtents = XInternAtom(
+            x11Display, "_NET_REQUEST_FRAME_EXTENTS", False);
+        XEvent requestEvent{};
+        requestEvent.xclient.type = ClientMessage;
+        requestEvent.xclient.window = x11Window;
+        requestEvent.xclient.message_type = requestFrameExtents;
+        requestEvent.xclient.format = 32;
+        const bool requestSent = XSendEvent(
+            x11Display, DefaultRootWindow(x11Display), False,
+            SubstructureNotifyMask | SubstructureRedirectMask, &requestEvent) != 0;
+        XFlush(x11Display);
+        ok &= expect(requestSent, "X11 frame-extents request was sent to the root window");
+        const auto hasOpenboxFrame = [&]() {
+            return x11Display && x11Window &&
+                x11WindowHasFrameExtents(x11Display, x11Window);
+        };
+        ok &= expect(waitUntil(hasOpenboxFrame),
+            "Openbox answers the EWMH frame-extents request for an unmapped decorated window");
+
+        glfwShowWindow(window);
+        const auto isMapped = [&]() {
+            XWindowAttributes attributes{};
+            return XGetWindowAttributes(x11Display, x11Window, &attributes) != 0 &&
+                attributes.map_state == IsViewable;
+        };
+        ok &= expect(waitUntil(isMapped), "Openbox maps the decorated X11 window after the frame-extents request");
     }
 
     if (expectWayland) {
