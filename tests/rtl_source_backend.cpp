@@ -26,6 +26,7 @@ static int openDevices = 0;
 static uint32_t centerFrequency = 0;
 static int appliedDirectSamplingMode = -1;
 static int appliedOffsetTuning = -1;
+static int appliedBiasTee = -1;
 static int directSamplingResult = 0;
 static int control() { std::lock_guard<std::mutex> event(usbEvents);return 0; }
 
@@ -48,7 +49,11 @@ int rtlsdr_set_direct_sampling(rtlsdr_dev_t*, int mode) {
     appliedDirectSamplingMode = mode;
     return directSamplingResult < 0 ? directSamplingResult : result;
 }
-int rtlsdr_set_bias_tee(rtlsdr_dev_t*, int) { return control(); }
+int rtlsdr_set_bias_tee(rtlsdr_dev_t*, int enabled) {
+    int result = control();
+    appliedBiasTee = enabled;
+    return result;
+}
 int rtlsdr_set_agc_mode(rtlsdr_dev_t*, int) { return control(); }
 int rtlsdr_set_tuner_gain(rtlsdr_dev_t*, int) { return control(); }
 int rtlsdr_set_tuner_gain_mode(rtlsdr_dev_t*, int) { return control(); }
@@ -109,12 +114,14 @@ int main() {
             assert(std::chrono::steady_clock::now()-start<std::chrono::milliseconds(100));
             assert(!source.workerThread.joinable() && openDevices==0);
             assert(source.stream.read_for(std::chrono::milliseconds(0))==0);
+            assert(appliedBiasTee == 0);
         }
 
         // Direct Sampling must override stale converter offsets and bypass
         // zero-IF Offset Tuning, then restore the user's tuner preference
         // when returning to the ordinary tuner path.
         source.freq = 7100000;
+        source.biasT = true;
         source.offsetTuning = true;
         source.directSamplingMode = rtl_sdr_tuning_policy::DIRECT_SAMPLING_I;
         core::configManager.conf = {{"selectedOffset", "SpyVerter R2"}};
@@ -128,6 +135,7 @@ int main() {
         }
         assert(appliedDirectSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_I);
         assert(appliedOffsetTuning == 0);
+        assert(appliedBiasTee == 1);
         assert(centerFrequency == 7100000);
         assert(core::configManager.conf["selectedOffset"] == "None");
 
@@ -141,6 +149,8 @@ int main() {
         assert(appliedDirectSamplingMode == rtl_sdr_tuning_policy::DIRECT_SAMPLING_Q);
         assert(appliedOffsetTuning == 0);
         source.stop(&source);
+        assert(appliedBiasTee == 0);
+        assert(source.biasT == true);
         assert(openDevices == 0);
 
         // A driver rejection must abort startup cleanly and release the handle.

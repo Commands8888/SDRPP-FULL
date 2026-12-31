@@ -1,6 +1,7 @@
 #include <gui/widgets/waterfall.h>
 #include <gui/widgets/waterfall_ring_buffer.h>
 #include <gui/widgets/waterfall_rebuild_policy.h>
+#include <gui/widgets/waterfall_transition_policy.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imutils.h>
@@ -176,19 +177,30 @@ namespace ImGui {
         waterfallFb = new uint32_t[1];
 
         viewBandwidth = 1.0;
+        viewOffset = 0.0;
         wholeBandwidth = 1.0;
+        lastFFTViewBandwidth = viewBandwidth;
+        lastFFTViewOffset = viewOffset;
 
         updatePallette(DEFAULT_COLOR_MAP, 13);
     }
 
     void WaterFall::init() {
         glGenTextures(1, &textureId);
-        glBindTexture(GL_TEXTURE_2D, textureId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glGenTextures(1, &transitionTextureId);
+        const GLuint textures[] = { textureId, transitionTextureId };
+        for (GLuint texture : textures) {
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        }
         glBindTexture(GL_TEXTURE_2D, 0);
         textureWidth = 0;
         textureHeight = 0;
+        textureHead = 0;
+        transitionTextureHead = 0;
+        waterfallTransitionActive = false;
+        waterfallTransitionPending = false;
         waterfallTextureFullUpdate = true;
     }
 
@@ -234,14 +246,37 @@ namespace ImGui {
             window->DrawList->AddText(ImVec2(roundf(xPos - (txtSz.x / 2.0)), fftAreaMax.y + txtSz.y), text, buf);
         }
 
+        // The FFT trace follows view changes with a short visual crossfade.
+        // This affects only presentation; the incoming FFT and DSP data remain untouched.
+        const float* fftDisplay = (fftViewDisplayValid && fftViewDisplay.size() == (size_t)dataWidth)
+                                ? fftViewDisplay.data() : latestFFT;
+        bool drawFFTTransition = fftViewTransitionActive
+                              && fftTransitionFrom.size() == (size_t)dataWidth;
+        float fftTransitionAlpha = 1.0f;
+        if (drawFFTTransition) {
+            const float elapsedMs = std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - fftViewTransitionStart).count();
+            const float progress = elapsedMs / (float)waterfall_transition_policy::FFT_TRANSITION_MS;
+            fftTransitionAlpha = waterfall_transition_policy::smoothstep(progress);
+            if (progress >= 1.0f) {
+                fftViewTransitionActive = false;
+                drawFFTTransition = false;
+            }
+        }
+
         // Data: reuse point storage and submit the trace as one polyline.
         // Pixel positions and the existing per-column shadow are preserved.
-        if (latestFFT != NULL && fftLines != 0 && dataWidth > 1) {
+        if (fftDisplay != NULL && fftLines != 0 && dataWidth > 1) {
             if (fftTracePoints.size() != (size_t)dataWidth) {
                 fftTracePoints.resize((size_t)dataWidth);
             }
             for (int i = 0; i < dataWidth; i++) {
-                double yPos = fftAreaMax.y - ((latestFFT[i] - fftMin) * scaleFactor);
+                float sample = fftDisplay[i];
+                if (drawFFTTransition) {
+                    sample = waterfall_transition_policy::blend(
+                        fftTransitionFrom[(size_t)i], sample, fftTransitionAlpha);
+                }
+                double yPos = fftAreaMax.y - ((sample - fftMin) * scaleFactor);
                 yPos = std::clamp<double>(yPos, fftAreaMin.y + 1, fftAreaMax.y);
                 const float snappedY = roundf((float)yPos);
                 fftTracePoints[i] = ImVec2(fftAreaMin.x + i, snappedY);
@@ -307,23 +342,45 @@ namespace ImGui {
         }
         {
             std::lock_guard<std::mutex> lck(texMtx);
-            if (waterfallHeight > 0 && waterfallHead > 0) {
-                const int firstRows = waterfall_ring_buffer::firstSegmentRowCount(
-                    waterfallHead, waterfallHeight);
-                const float firstHeight = (wfMax.y - wfMin.y)
-                                        * ((float)firstRows / (float)waterfallHeight);
-                const float splitUv = (float)waterfallHead / (float)waterfallHeight;
-                const ImVec2 splitPos(wfMax.x, wfMin.y + firstHeight);
+            auto drawTexture = [&](GLuint texture, int head, ImU32 tint) {
+                if (texture == 0) { return; }
+                const ImTextureID textureRef = (ImTextureID)(intptr_t)texture;
+                if (waterfallHeight > 0 && head > 0) {
+                    const int firstRows = waterfall_ring_buffer::firstSegmentRowCount(
+                        head, waterfallHeight);
+                    const float firstHeight = (wfMax.y - wfMin.y)
+                                            * ((float)firstRows / (float)waterfallHeight);
+                    const float splitUv = (float)head / (float)waterfallHeight;
+                    const ImVec2 splitPos(wfMax.x, wfMin.y + firstHeight);
 
-                window->DrawList->AddImage((void*)(intptr_t)textureId,
-                                           wfMin, splitPos,
-                                           ImVec2(0.0f, splitUv), ImVec2(1.0f, 1.0f));
-                window->DrawList->AddImage((void*)(intptr_t)textureId,
-                                           ImVec2(wfMin.x, splitPos.y), wfMax,
-                                           ImVec2(0.0f, 0.0f), ImVec2(1.0f, splitUv));
+                    window->DrawList->AddImage(textureRef, wfMin, splitPos,
+                                               ImVec2(0.0f, splitUv), ImVec2(1.0f, 1.0f), tint);
+                    window->DrawList->AddImage(textureRef, ImVec2(wfMin.x, splitPos.y), wfMax,
+                                               ImVec2(0.0f, 0.0f), ImVec2(1.0f, splitUv), tint);
+                }
+                else {
+                    window->DrawList->AddImage(textureRef, wfMin, wfMax,
+                                               ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+                }
+            };
+
+            if (waterfallTransitionActive) {
+                const float elapsedMs = std::chrono::duration<float, std::milli>(
+                    std::chrono::steady_clock::now() - waterfallTransitionStart).count();
+                const float progress = elapsedMs / (float)waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+                const float alpha = waterfall_transition_policy::smoothstep(progress);
+                drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255));
+                drawTexture(transitionTextureId, transitionTextureHead,
+                            ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, alpha)));
+
+                if (progress >= 1.0f) {
+                    std::swap(textureId, transitionTextureId);
+                    std::swap(textureHead, transitionTextureHead);
+                    waterfallTransitionActive = false;
+                }
             }
             else {
-                window->DrawList->AddImage((void*)(intptr_t)textureId, wfMin, wfMax);
+                drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255));
             }
         }
         
@@ -830,6 +887,9 @@ namespace ImGui {
     void WaterFall::updateWaterfallFb() {
         // A new view invalidates an in-progress rebuild. The next draw starts
         // from the final view after the interaction has settled.
+        if (viewBandwidth != lastFFTViewBandwidth || viewOffset != lastFFTViewOffset) {
+            updateFFTViewForCurrentView();
+        }
         waterfallRebuildActive = false;
         waterfallRebuildPending = true;
         waterfallRebuildLiveHead = 0;
@@ -838,7 +898,64 @@ namespace ImGui {
         waterfallRebuildRequestedAt = std::chrono::steady_clock::now();
     }
 
+    void WaterFall::updateFFTViewForCurrentView() {
+        std::lock_guard<std::recursive_mutex> lck(latestFFTMtx);
+        lastFFTViewBandwidth = viewBandwidth;
+        lastFFTViewOffset = viewOffset;
+
+        if (latestFFT == NULL || rawFFTs == NULL || rawFFTSize <= 0
+            || dataWidth <= 1 || fftLines <= 0) {
+            fftViewTransitionActive = false;
+            return;
+        }
+
+        if (fftViewDisplay.size() != (size_t)dataWidth) {
+            fftViewDisplay.assign((size_t)dataWidth, -1000.0f);
+            fftTransitionFrom.assign((size_t)dataWidth, -1000.0f);
+            fftViewDisplayValid = false;
+            fftViewTransitionActive = false;
+        }
+
+        float currentAlpha = 1.0f;
+        if (fftViewTransitionActive) {
+            const float elapsedMs = std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - fftViewTransitionStart).count();
+            currentAlpha = waterfall_transition_policy::smoothstep(
+                elapsedMs / (float)waterfall_transition_policy::FFT_TRANSITION_MS);
+        }
+
+        for (int i = 0; i < dataWidth; i++) {
+            float currentlyDisplayed = fftViewDisplayValid ? fftViewDisplay[(size_t)i] : latestFFT[i];
+            if (fftViewTransitionActive) {
+                currentlyDisplayed = waterfall_transition_policy::blend(
+                    fftTransitionFrom[(size_t)i], currentlyDisplayed, currentAlpha);
+            }
+            fftTransitionFrom[(size_t)i] = currentlyDisplayed;
+        }
+
+        const double offsetRatio = viewOffset / (wholeBandwidth / 2.0);
+        const int drawDataSize = std::clamp(
+            (int)((viewBandwidth / wholeBandwidth) * rawFFTSize), 1, rawFFTSize);
+        const int drawDataStart =
+            (int)(((double)rawFFTSize / 2.0) * (offsetRatio + 1.0)) - (drawDataSize / 2);
+        float* latestRawLine = waterfallVisible
+            ? &rawFFTs[(size_t)currentFFTLine * rawFFTSize] : rawFFTs;
+        doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth,
+               latestRawLine, fftViewDisplay.data());
+        fftViewDisplayValid = true;
+        fftViewTransitionActive = true;
+        fftViewTransitionStart = std::chrono::steady_clock::now();
+
+        // Peak hold is pixel-positioned. Rebase it to the current view instead
+        // of displaying peaks at stale screen coordinates after zoom or pan.
+        if (fftHold && latestFFTHold != NULL) {
+            memcpy(latestFFTHold, fftViewDisplay.data(), (size_t)dataWidth * sizeof(float));
+        }
+    }
+
     void WaterFall::rebuildWaterfallFb() {
+        // Finish the current texture crossfade before creating another target.
+        if (waterfallTransitionActive) { return; }
         if (!waterfallVisible || rawFFTs == NULL
             || dataWidth <= 0 || waterfallHeight <= 0 || rawFFTSize <= 0) {
             waterfallRebuildPending = false;
@@ -949,6 +1066,9 @@ namespace ImGui {
         memcpy(waterfallFb, waterfallRebuildPixels.data(),
                pixelCount * sizeof(uint32_t));
         waterfallHead = 0;
+        waterfallTransitionPending = textureWidth == dataWidth
+                                  && textureHeight == waterfallHeight
+                                  && textureId != 0 && transitionTextureId != 0;
         std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
         waterfallDirtyRows.clear();
         waterfallTextureFullUpdate = true;
@@ -1030,56 +1150,97 @@ namespace ImGui {
     }
 
     void WaterFall::updateWaterfallTexture() {
-        if (textureId == 0 || dataWidth <= 0 || waterfallHeight <= 0 || waterfallFb == NULL) {
+        if (textureId == 0 || transitionTextureId == 0 || dataWidth <= 0
+            || waterfallHeight <= 0 || waterfallFb == NULL) {
             return;
         }
 
         std::lock_guard<std::mutex> lck(texMtx);
-        glBindTexture(GL_TEXTURE_2D, textureId);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 
         const bool dimensionsChanged =
             textureWidth != dataWidth || textureHeight != waterfallHeight;
         if (dimensionsChanged) {
-            // Initial allocation or resize requires the complete image.
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dataWidth, waterfallHeight,
-                         0, GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
+            // Both textures are initialized together after allocation or resize.
+            const GLuint textures[] = { textureId, transitionTextureId };
+            for (GLuint texture : textures) {
+                glBindTexture(GL_TEXTURE_2D, texture);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dataWidth, waterfallHeight,
+                             0, GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
+            }
             textureWidth = dataWidth;
             textureHeight = waterfallHeight;
+            textureHead = waterfallHead;
+            transitionTextureHead = waterfallHead;
+            waterfallTransitionPending = false;
+            waterfallTransitionActive = false;
             waterfallTextureFullUpdate = false;
-        }
-        else if (waterfallTextureFullUpdate) {
-            // View, palette and layout changes intentionally rebuild all rows.
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dataWidth, waterfallHeight,
-                            GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
-            waterfallTextureFullUpdate = false;
+            waterfallDirtyRows.clear();
+            std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
         }
         else {
-            // Streaming updates are one row high. Merge adjacent dirty rows
-            // into contiguous uploads in case several FFT frames arrived
-            // between two UI frames.
-            std::sort(waterfallDirtyRows.begin(), waterfallDirtyRows.end());
-            size_t index = 0;
-            while (index < waterfallDirtyRows.size()) {
-                const int firstRow = waterfallDirtyRows[index];
-                if (firstRow < 0 || firstRow >= waterfallHeight) {
-                    ++index;
-                    continue;
+            const bool startTransition = waterfallTransitionPending && !waterfallTransitionActive;
+            const GLuint uploadTexture = startTransition || waterfallTransitionActive
+                                       ? transitionTextureId : textureId;
+            glBindTexture(GL_TEXTURE_2D, uploadTexture);
+
+            bool uploadedFullImage = false;
+            if (startTransition || waterfallTextureFullUpdate) {
+                // Upload the completed target into the inactive texture. The
+                // currently visible texture remains untouched for the fade.
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dataWidth, waterfallHeight,
+                                GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
+                uploadedFullImage = true;
+                if (uploadTexture == transitionTextureId) {
+                    transitionTextureHead = waterfallHead;
                 }
-                int rowCount = 1;
-                while (index + (size_t)rowCount < waterfallDirtyRows.size()
-                       && waterfallDirtyRows[index + (size_t)rowCount] == firstRow + rowCount) {
-                    ++rowCount;
+                else {
+                    textureHead = waterfallHead;
                 }
-                const uint32_t* rowData = waterfallFb + ((size_t)firstRow * dataWidth);
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, firstRow, dataWidth, rowCount,
-                                GL_RGBA, GL_UNSIGNED_BYTE, (const uint8_t*)rowData);
-                index += (size_t)rowCount;
+                waterfallTextureFullUpdate = false;
             }
+            else {
+                // Streaming updates are one row high. Merge adjacent dirty rows
+                // into contiguous uploads in case several FFT frames arrived
+                // between two UI frames.
+                std::sort(waterfallDirtyRows.begin(), waterfallDirtyRows.end());
+                size_t index = 0;
+                while (index < waterfallDirtyRows.size()) {
+                    const int firstRow = waterfallDirtyRows[index];
+                    if (firstRow < 0 || firstRow >= waterfallHeight) {
+                        ++index;
+                        continue;
+                    }
+                    int rowCount = 1;
+                    while (index + (size_t)rowCount < waterfallDirtyRows.size()
+                           && waterfallDirtyRows[index + (size_t)rowCount] == firstRow + rowCount) {
+                        ++rowCount;
+                    }
+                    const uint32_t* rowData = waterfallFb + ((size_t)firstRow * dataWidth);
+                    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, firstRow, dataWidth, rowCount,
+                                    GL_RGBA, GL_UNSIGNED_BYTE, (const uint8_t*)rowData);
+                    index += (size_t)rowCount;
+                    uploadedFullImage = true;
+                }
+                if (uploadedFullImage) {
+                    if (uploadTexture == transitionTextureId) {
+                        transitionTextureHead = waterfallHead;
+                    }
+                    else {
+                        textureHead = waterfallHead;
+                    }
+                }
+            }
+
+            if (startTransition) {
+                waterfallTransitionPending = false;
+                waterfallTransitionActive = true;
+                waterfallTransitionStart = std::chrono::steady_clock::now();
+            }
+            std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
+            waterfallDirtyRows.clear();
         }
 
-        std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
-        waterfallDirtyRows.clear();
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
@@ -1151,6 +1312,10 @@ namespace ImGui {
         latestFFTHold = new float[dataWidth];
         fftTracePoints.resize((size_t)dataWidth);
         fftHoldTracePoints.resize((size_t)dataWidth);
+        fftViewDisplay.assign((size_t)dataWidth, -1000.0f);
+        fftTransitionFrom.assign((size_t)dataWidth, -1000.0f);
+        fftViewDisplayValid = false;
+        fftViewTransitionActive = false;
 
         // Reallocate smoothing buffer
         if (fftSmoothing) {
@@ -1406,6 +1571,13 @@ namespace ImGui {
             volk_32f_s32f_multiply_32f(smoothingBuf, smoothingBuf, fftSmoothingBeta, dataWidth);
             volk_32f_x2_add_32f(smoothingBuf, latestFFT, smoothingBuf, dataWidth);
             memcpy(latestFFT, smoothingBuf, dataWidth * sizeof(float));
+        }
+
+        // Keep the presentation buffer current with the live, smoothed FFT.
+        // drawFFT blends from its captured pre-view image into this target.
+        if (latestFFT != NULL && fftViewDisplay.size() == (size_t)dataWidth) {
+            memcpy(fftViewDisplay.data(), latestFFT, (size_t)dataWidth * sizeof(float));
+            fftViewDisplayValid = true;
         }
 
         if (selectedVFO != "" && vfos.size() > 0) {
