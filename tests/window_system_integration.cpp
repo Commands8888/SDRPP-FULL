@@ -215,10 +215,14 @@ int main(int argc, char** argv) {
     Display* x11Display = nullptr;
     Window x11Window = 0;
     if (!expectWayland) {
-        x11Display = glfwGetX11Display();
+        // Use a separate X11 connection for protocol assertions. glfwPollEvents()
+        // consumes events from GLFW's own connection, so sharing it would steal
+        // PropertyNotify events before the EWMH checks can observe them.
+        x11Display = XOpenDisplay(nullptr);
         x11Window = glfwGetX11Window(window);
-        ok &= expect(x11Display != nullptr && x11Window != 0, "native X11 display and window handles are available");
+        ok &= expect(x11Display != nullptr && x11Window != 0, "independent X11 display and native window handle are available");
 
+        if (x11Display && x11Window) {
         Atom* protocols = nullptr;
         int protocolCount = 0;
         bool hasDeleteWindowProtocol = false;
@@ -287,6 +291,7 @@ int main(int argc, char** argv) {
                 attributes.map_state == IsViewable;
         };
         ok &= expect(waitUntil(isMapped), "Openbox maps the decorated X11 window after the frame-extents request");
+        }
     }
 
     if (expectWayland) {
@@ -394,6 +399,9 @@ int main(int argc, char** argv) {
     ok &= expect(unexpectedError == GLFW_NO_ERROR, "window, clipboard, maximize and fullscreen operations produced no GLFW errors");
 
     glfwDestroyWindow(window);
+    if (x11Display) {
+        XCloseDisplay(x11Display);
+    }
     glfwTerminate();
     return ok ? 0 : 1;
 }
