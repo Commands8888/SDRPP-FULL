@@ -85,6 +85,30 @@ GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle)
     string(APPEND _glfw_wayland_content "\n\n${_glfw_wayland_api}\n")
 endif ()
 
+# Preserve surface-enter order: the public query returns the last active output.
+# GLFW's default swap-with-last removal changes that order when a non-last output
+# is left, which can select the wrong fullscreen monitor.
+set(_glfw_leave_stable_marker "for (size_t j = i + 1; j < window->wl.outputScaleCount; j++)")
+string(FIND "${_glfw_wayland_content}" "${_glfw_leave_stable_marker}" _glfw_leave_stable_position)
+if (_glfw_leave_stable_position EQUAL -1)
+    set(_glfw_leave_swap_old [=[
+            window->wl.outputScales[i] =
+                window->wl.outputScales[window->wl.outputScaleCount - 1];
+            window->wl.outputScaleCount--;
+    ]=])
+    set(_glfw_leave_swap_new [=[
+            for (size_t j = i + 1; j < window->wl.outputScaleCount; j++)
+                window->wl.outputScales[j - 1] = window->wl.outputScales[j];
+            window->wl.outputScaleCount--;
+    ]=])
+    string(FIND "${_glfw_wayland_content}" "${_glfw_leave_swap_old}" _glfw_leave_swap_position)
+    if (_glfw_leave_swap_position EQUAL -1)
+        message(FATAL_ERROR "Could not locate the expected GLFW 3.5.1 Wayland surface-leave removal")
+    endif ()
+    string(REPLACE "${_glfw_leave_swap_old}" "${_glfw_leave_swap_new}"
+        _glfw_wayland_content "${_glfw_wayland_content}")
+endif ()
+
 file(WRITE "${_glfw_wayland_source}" "${_glfw_wayland_content}")
 
 # GLFW releases monitor objects on hot-unplug. Remove that monitor from every
@@ -109,8 +133,8 @@ void _glfwFreeMonitorWayland(_GLFWmonitor* monitor)
         {
             if (window->wl.outputScales[i].monitor == monitor)
             {
-                window->wl.outputScales[i] =
-                    window->wl.outputScales[window->wl.outputScaleCount - 1];
+                for (size_t j = i + 1; j < window->wl.outputScaleCount; j++)
+                    window->wl.outputScales[j - 1] = window->wl.outputScales[j];
                 window->wl.outputScaleCount--;
                 affected = GLFW_TRUE;
             }
