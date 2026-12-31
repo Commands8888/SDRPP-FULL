@@ -1608,9 +1608,11 @@ namespace ImGui {
                     }
                 }
 
-                // A pending full rebuild already covers all pixels. Otherwise
-                // remember each changed row once until the UI uploads it.
-                if (!waterfallTextureFullUpdate && !waterfallRebuildPending) {
+                // A generic pending rebuild already covers all pixels. A
+                // contrast rebuild keeps the committed image live while its
+                // replacement is prepared, so continue uploading those rows.
+                if (waterfall_contrast_policy::shouldUploadLiveRows(
+                        waterfallTextureFullUpdate, waterfallRebuildPending, waterfallRebuildForContrast)) {
                     if ((size_t)waterfallHead < waterfallRowDirty.size()) {
                         if (!waterfallRowDirty[waterfallHead]) {
                             waterfallRowDirty[waterfallHead] = 1;
