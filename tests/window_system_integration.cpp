@@ -194,13 +194,10 @@ int main(int argc, char** argv) {
     Display* x11Display = nullptr;
     Window x11Window = 0;
     if (!expectWayland) {
-        // Use a separate X11 connection for protocol assertions. glfwPollEvents()
-        // consumes events from GLFW's own connection, so sharing it would steal
-        // PropertyNotify events before the EWMH checks can observe them.
-        x11Display = XOpenDisplay(nullptr);
+        x11Display = glfwGetX11Display();
         x11Window = glfwGetX11Window(window);
         ok &= expect(x11Display != nullptr && x11Window != 0,
-            "independent X11 display and native window handle are available");
+            "native X11 display and window handles are available");
 
         if (x11Display && x11Window) {
             Atom* protocols = nullptr;
@@ -340,9 +337,7 @@ int main(int argc, char** argv) {
     ok &= expect(unexpectedError == GLFW_NO_ERROR, "window, clipboard, maximize and fullscreen operations produced no GLFW errors");
 
     glfwDestroyWindow(window);
-    if (x11Display) {
-        XCloseDisplay(x11Display);
-    }
+
     glfwTerminate();
     return ok ? 0 : 1;
 }
