@@ -4,12 +4,18 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include <GLFW/glfw3.h>
+#if defined(__linux__)
+// Private extension supplied by the pinned GLFW 3.5.1 Wayland patch.
+extern "C" GLFWAPI GLFWmonitor* glfwGetWaylandWindowOutputMonitor(GLFWwindow* handle) __attribute__((weak));
+#endif
 #include <utils/flog.h>
 #include <utils/opengl_include_code.h>
 #include <version.h>
 #include <core.h>
 #include <filesystem>
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stb_image.h>
 #include <stb_image_resize.h>
 
@@ -149,6 +155,57 @@ namespace backend {
         }
     }
 
+    // Select the output that best represents the window. X11 exposes global
+    // coordinates, so use the largest window/output intersection and fall back
+    // to the nearest output when the window is outside all monitor rectangles.
+    // Wayland uses GLFW's surface-enter tracking instead of invented coordinates.
+    static GLFWmonitor* getWindowMonitor() {
+#if defined(__linux__) && (GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4))
+        if (isWaylandPlatform()) {
+            GLFWmonitor* active = glfwGetWaylandWindowOutputMonitor ?
+                glfwGetWaylandWindowOutputMonitor(window) : nullptr;
+            return active ? active : glfwGetPrimaryMonitor();
+        }
+#endif
+        int windowX = 0, windowY = 0, windowWidth = 0, windowHeight = 0;
+        glfwGetWindowPos(window, &windowX, &windowY);
+        glfwGetWindowSize(window, &windowWidth, &windowHeight);
+        int monitorCount = 0;
+        GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
+        if (!monitors || monitorCount <= 0) return glfwGetPrimaryMonitor();
+
+        const double centerX = windowX + windowWidth * 0.5;
+        const double centerY = windowY + windowHeight * 0.5;
+        long long bestArea = -1;
+        double bestDistance = std::numeric_limits<double>::max();
+        GLFWmonitor* best = glfwGetPrimaryMonitor();
+        for (int i = 0; i < monitorCount; ++i) {
+            int monitorX = 0, monitorY = 0;
+            glfwGetMonitorPos(monitors[i], &monitorX, &monitorY);
+            const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+            if (!mode || mode->width <= 0 || mode->height <= 0) continue;
+            const int left = std::max(windowX, monitorX);
+            const int top = std::max(windowY, monitorY);
+            const int right = std::min(windowX + windowWidth, monitorX + mode->width);
+            const int bottom = std::min(windowY + windowHeight, monitorY + mode->height);
+            const long long area = static_cast<long long>(std::max(0, right - left)) *
+                                   static_cast<long long>(std::max(0, bottom - top));
+            const double nearestX = std::max(static_cast<double>(monitorX),
+                std::min(centerX, static_cast<double>(monitorX + mode->width)));
+            const double nearestY = std::max(static_cast<double>(monitorY),
+                std::min(centerY, static_cast<double>(monitorY + mode->height)));
+            const double dx = centerX - nearestX;
+            const double dy = centerY - nearestY;
+            const double distance = dx * dx + dy * dy;
+            if (area > bestArea || (area == 0 && bestArea == 0 && distance < bestDistance)) {
+                bestArea = area;
+                bestDistance = distance;
+                best = monitors[i];
+            }
+        }
+        return best ? best : glfwGetPrimaryMonitor();
+    }
+
     static void logWindowFramebufferScaleIfChanged() {
         static float lastScaleX = -1.0f;
         static float lastScaleY = -1.0f;
@@ -276,6 +333,9 @@ namespace backend {
 
         common::initScaleState(scaleState, resDir, xscale, userScaleFactor, isWaylandPlatform());
 
+        // Wayland associates the application icon through app_id and the installed
+        // desktop entry. GLFW 3.5.1 does not support per-window icons on Wayland.
+        if (!isWaylandPlatform()) {
         // Load app icon
         if (!std::filesystem::is_regular_file(resDir + "/icons/sdrpp.png")) {
             flog::error("Icon file '{0}' doesn't exist!", resDir + "/icons/sdrpp.png");
@@ -317,6 +377,8 @@ namespace backend {
             free(icons[i].pixels);
         }
 
+        }
+
         // Add callback for max/min if GLFW supports it
     #if (GLFW_VERSION_MAJOR == 3) && (GLFW_VERSION_MINOR >= 3)
         if (maximized) {
@@ -351,8 +413,9 @@ namespace backend {
         if (fullScreen) {
             flog::info("Fullscreen: ON");
             saveWindowedGeometry();
-            const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-            glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
+            monitor = getWindowMonitor();
+            const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+            if (mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
         }
 
         // Everything went according to plan
@@ -393,7 +456,9 @@ namespace backend {
     }
 
     void setMouseScreenPos(double x, double y) {
-        // Tell GLFW to move the cursor and then manually fire the event
+        // Wayland does not permit clients to warp the pointer to an arbitrary
+        // position. Keep the request a no-op there instead of raising a GLFW error.
+        if (isWaylandPlatform()) return;
         glfwSetCursorPos(window, x, y);
         ImGui_ImplGlfw_CursorPosCallback(window, x, y);
     }
@@ -425,8 +490,9 @@ namespace backend {
                 if (fullScreen) {
                     flog::info("Fullscreen: ON");
                     saveWindowedGeometry();
-                    const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-                    glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
+                    monitor = getWindowMonitor();
+                    const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+                    if (mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, 0);
                     core::configManager.acquire();
                     core::configManager.conf["fullscreen"] = true;
                     core::configManager.release();
