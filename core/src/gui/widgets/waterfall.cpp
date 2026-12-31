@@ -7,6 +7,7 @@
 #include <imutils.h>
 #include <algorithm>
 #include <chrono>
+#include <utility>
 #include <cmath>
 #include <volk/volk.h>
 #include <utils/flog.h>
@@ -1266,6 +1267,7 @@ namespace ImGui {
         }
 
         int lastWaterfallHeight = waterfallHeight;
+        int lastDataWidth = dataWidth;
 
         if (waterfallVisible) {
             int effectiveFFTAreaHeight = style::clampSplit(FFTAreaHeight, widgetSize.y, 150.0f, 50.0f);
@@ -1277,6 +1279,10 @@ namespace ImGui {
             fftHeight = widgetSize.y - style::scale(50.0f);
         }
         dataWidth = widgetSize.x - style::scale(60.0f);
+        if (dataWidth != lastDataWidth || waterfallHeight != lastWaterfallHeight) {
+            waterfallTransitionPending = false;
+            waterfallTransitionActive = false;
+        }
 
         if (waterfallVisible) {
             // Raw FFT resize
@@ -1684,9 +1690,12 @@ namespace ImGui {
         if (start >= end) { return false; }
         float min = INFINITY;
         float max = -INFINITY;
+        const float* autorangeFFT =
+            (fftViewDisplayValid && fftViewDisplay.size() == (size_t)dataWidth)
+                ? fftViewDisplay.data() : latestFFT;
         for (int i = start; i < end; i++) {
-            min = std::min<float>(min, latestFFT[i]);
-            max = std::max<float>(max, latestFFT[i]);
+            min = std::min<float>(min, autorangeFFT[i]);
+            max = std::max<float>(max, autorangeFFT[i]);
         }
         // Reject non-finite results and the sentinel / smoothing-warmup range
         // (nothing real sits below -200 dBFS).
