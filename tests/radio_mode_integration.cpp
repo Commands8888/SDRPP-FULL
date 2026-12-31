@@ -142,23 +142,41 @@ private:
         worker = std::thread([this] {
             double phase = 0.0;
             std::vector<unsigned char> raw(16384);
+            if (nrTest) {
+                // Build one seamless 8192-sample IQ packet once. Recomputing
+                // millions of sin/cos pairs per second made the synthetic USB
+                // producer itself CPU-bound on ARM64 and starved RTLSDRIQBuffer.
+                constexpr double pi = 3.14159265358979323846;
+                constexpr double cyclesPerPacket = 26.0;
+                const double phaseStep = 2.0 * pi * cyclesPerPacket / 8192.0;
+                double packetPhase = 0.0;
+                for (int i = 0; i < 8192; ++i) {
+                    raw[i * 2] = static_cast<unsigned char>(128 + int(50 * std::cos(packetPhase)));
+                    raw[i * 2 + 1] = static_cast<unsigned char>(128 + int(50 * std::sin(packetPhase)));
+                    packetPhase += phaseStep;
+                }
+            }
+
             auto next = std::chrono::steady_clock::now();
             while (!stopping.load()) {
                 {
                     // Model bulk callbacks and hardware controls sharing a USB
                     // event context. Only the NR run uses production RTL ingress.
                     std::lock_guard<std::mutex> event(usbEvents);
-                    for (int i = 0; i < 8192; ++i) {
-                        phase += 0.02;
-                        if (phase > 6.283185307) phase -= 6.283185307;
-                        if (nrTest) {
-                            raw[i*2] = 128 + int(50*std::cos(phase));
-                            raw[i*2+1] = 128 + int(50*std::sin(phase));
-                        }
-                        else iq.writeBuf[i] = {0.4f * (float)std::cos(phase), 0.4f * (float)std::sin(phase)};
+                    if (nrTest) {
+                        rtlIngress.push(raw.data(), raw.size());
                     }
-                    if (nrTest) rtlIngress.push(raw.data(), raw.size());
-                    else if (!iq.swap(8192)) break;
+                    else {
+                        for (int i = 0; i < 8192; ++i) {
+                            phase += 0.02;
+                            if (phase > 6.283185307) phase -= 6.283185307;
+                            iq.writeBuf[i] = {
+                                0.4f * static_cast<float>(std::cos(phase)),
+                                0.4f * static_cast<float>(std::sin(phase))
+                            };
+                        }
+                        if (!iq.swap(8192)) break;
+                    }
                 }
                 if (nrTest || continuityTest) {
                     // Pace source packets at the configured IQ sample rate.
