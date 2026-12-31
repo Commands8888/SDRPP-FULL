@@ -77,6 +77,16 @@
 #define GLFW_HAS_GAMEPAD_API          (GLFW_VERSION_MAJOR * 1000 + GLFW_VERSION_MINOR * 100 >= 3300) // 3.3+ glfwGetGamepadState() new api
 #define GLFW_HAS_GET_KEY_NAME         (GLFW_VERSION_MAJOR * 1000 + GLFW_VERSION_MINOR * 100 >= 3200) // 3.2+ glfwGetKeyName()
 
+// GLFW's Wayland backend cannot warp the pointer to an arbitrary position.
+static bool ImGui_ImplGlfw_CanSetMousePos()
+{
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+    return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
+#else
+    return true;
+#endif
+}
+
 // GLFW data
 enum GlfwClientApi
 {
@@ -432,7 +442,8 @@ static bool ImGui_ImplGlfw_Init(GLFWwindow* window, bool install_callbacks, Glfw
     io.BackendPlatformUserData = (void*)bd;
     io.BackendPlatformName = "imgui_impl_glfw";
     io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;         // We can honor GetMouseCursor() values (optional)
-    io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;          // We can honor io.WantSetMousePos requests (optional, rarely used)
+    if (ImGui_ImplGlfw_CanSetMousePos())
+        io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;      // Wayland does not support arbitrary pointer warping
 
     bd->Window = window;
     bd->Time = 0.0;
@@ -522,7 +533,7 @@ static void ImGui_ImplGlfw_UpdateMouseData()
     if (is_app_focused)
     {
         // (Optional) Set OS mouse position from Dear ImGui if requested (rarely used, only when ImGuiConfigFlags_NavEnableSetMousePos is enabled by user)
-        if (io.WantSetMousePos)
+        if (io.WantSetMousePos && (io.BackendFlags & ImGuiBackendFlags_HasSetMousePos))
             glfwSetCursorPos(bd->Window, (double)io.MousePos.x, (double)io.MousePos.y);
 
         // (Optional) Fallback to provide mouse position when focused (ImGui_ImplGlfw_CursorPosCallback already provides this when hovered or captured)

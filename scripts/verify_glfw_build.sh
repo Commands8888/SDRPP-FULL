@@ -61,4 +61,17 @@ if [ -z "$archive" ]; then
     exit 1
 fi
 
+if ! command -v nm >/dev/null 2>&1; then
+    echo "ERROR: nm is required to validate the patched Wayland monitor query" >&2
+    exit 1
+fi
+glfw_symbols=$(nm -g --defined-only "$archive" 2>&1)
+if ! grep -Fq 'glfwGetWaylandWindowOutputMonitor' <<<"$glfw_symbols"; then
+    echo "ERROR: the bundled GLFW archive is missing the SDR++ Wayland active-output query" >&2
+    echo "---- GLFW Wayland symbols ----" >&2
+    grep -i 'wayland\|wl_window' <<<"$glfw_symbols" >&2 || true
+    echo "---- end GLFW Wayland symbols ----" >&2
+    exit 1
+fi
+
 echo "OK: GLFW 3.5.1 is static and its X11/Wayland build configuration is validated"
