@@ -943,6 +943,12 @@ namespace ImGui {
             ? &rawFFTs[(size_t)currentFFTLine * rawFFTSize] : rawFFTs;
         doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth,
                latestRawLine, fftViewDisplay.data());
+        // Keep the optional display smoother in the same pixel mapping. Its
+        // mutex follows the worker order: latestFFTMtx -> smoothingBufMtx.
+        if (fftSmoothing && smoothingBuf != NULL) {
+            std::lock_guard<std::mutex> smoothingLock(smoothingBufMtx);
+            memcpy(smoothingBuf, fftViewDisplay.data(), (size_t)dataWidth * sizeof(float));
+        }
         fftViewDisplayValid = true;
         fftViewTransitionActive = true;
         fftViewTransitionStart = std::chrono::steady_clock::now();
@@ -1883,26 +1889,25 @@ namespace ImGui {
     }
 
     void WaterFall::setFFTSmoothing(bool enabled) {
-        std::lock_guard<std::mutex> lck(smoothingBufMtx);
+        // Keep the same lock order as pushFFT() and onResize():
+        // latestFFTMtx -> smoothingBufMtx.
+        std::lock_guard<std::recursive_mutex> latestLock(latestFFTMtx);
+        std::lock_guard<std::mutex> smoothingLock(smoothingBufMtx);
         fftSmoothing = enabled;
 
-        // Free buffer if not null
-        if (smoothingBuf) {delete[] smoothingBuf; }
-
-        // If disabled, stop here
-        if (!enabled) {
+        if (smoothingBuf) {
+            delete[] smoothingBuf;
             smoothingBuf = NULL;
-            return;
         }
 
-        // Allocate and copy existing FFT into it
+        if (!enabled) { return; }
+
         smoothingBuf = new float[dataWidth];
         if (latestFFT) {
-            std::lock_guard<std::recursive_mutex> lck2(latestFFTMtx);
-            memcpy(smoothingBuf, latestFFT, dataWidth * sizeof(float));
+            memcpy(smoothingBuf, latestFFT, (size_t)dataWidth * sizeof(float));
         }
         else {
-            memset(smoothingBuf, 0, dataWidth * sizeof(float));
+            std::fill(smoothingBuf, smoothingBuf + dataWidth, 0.0f);
         }
     }
 
