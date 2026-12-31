@@ -242,6 +242,8 @@ namespace ImGui {
         bool waterfallTextureFullUpdate = true;
         bool waterfallTransitionPending = false;
         bool waterfallTransitionActive = false;
+        bool waterfallRebuildForView = false;
+        int waterfallTransitionDurationMs = 180;
         std::chrono::steady_clock::time_point waterfallTransitionStart;
         bool waterfallRebuildActive = false;
         std::chrono::steady_clock::time_point waterfallRebuildRequestedAt;
