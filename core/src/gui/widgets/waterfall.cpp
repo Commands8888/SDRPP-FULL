@@ -345,7 +345,7 @@ namespace ImGui {
             std::lock_guard<std::mutex> lck(texMtx);
             auto drawTexture = [&](GLuint texture, int head, ImU32 tint) {
                 if (texture == 0) { return; }
-                const ImTextureID textureRef = (ImTextureID)(intptr_t)texture;
+                const ImTextureID textureRef = (void*)(intptr_t)texture;
                 if (waterfallHeight > 0 && head > 0) {
                     const int firstRows = waterfall_ring_buffer::firstSegmentRowCount(
                         head, waterfallHeight);
