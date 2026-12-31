@@ -106,6 +106,52 @@ int main() {
                 else assert(stereo[i].l==123 && stereo[i].r==321);
             }
             audio.stop();
+
+            // After startup priming, an underrun must not force the device to
+            // wait for a second full prebuffer. Drain two packets, exhaust the
+            // queue, then check that a returning short packet is played on the
+            // very next callback.
+            audio.configure(48000,800);
+            audio.start();
+            auto publishAndWait = [&](int count, dsp::stereo_t sample) {
+                const uint32_t targetQueued=audio.queued()+static_cast<uint32_t>(count);
+                std::fill_n(input.writeBuf,count,sample);
+                assert(input.swap(count));
+                auto packetDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+                while(audio.queued()<targetQueued) {
+                    assert(std::chrono::steady_clock::now()<packetDeadline);
+                    std::this_thread::yield();
+                }
+            };
+            publishAndWait(4096,{7,9});
+            publishAndWait(4096,{11,13});
+
+            unsigned primedFrames=0;
+            limit=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            while(!primedFrames) {
+                assert(std::chrono::steady_clock::now()<limit);
+                primedFrames=render(800);
+                std::this_thread::yield();
+            }
+            assert(primedFrames==800);
+            while(audio.queued()>=800) {
+                assert(render(800)==800);
+            }
+            const uint32_t remainder=audio.queued();
+            if(remainder) { assert(render(800)==remainder); }
+            assert(audio.queued()==0);
+
+            const uint64_t underrunsBefore=audio.underruns();
+            assert(render(800)==0);
+            assert(audio.underruns()>underrunsBefore);
+            publishAndWait(127,{123,321});
+            got=render(800);
+            assert(got==127);
+            for(unsigned i=0;i<got;++i) {
+                if(mono) assert(single[i]==222);
+                else assert(stereo[i].l==123 && stereo[i].r==321);
+            }
+            audio.stop();
         }
     }
 #ifdef SDRPP_AUDIO_TRACK_ALLOCATIONS

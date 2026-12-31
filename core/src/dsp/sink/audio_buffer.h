@@ -104,8 +104,9 @@ namespace dsp::sink {
                 uint64_t(primeFrames) + packetFrames.load(std::memory_order_relaxed));
             if (!available) {
                 if (primed) { shortReads.fetch_add(1, std::memory_order_relaxed); }
-                primed = false;
-                primeWait = 0;
+                // Priming is a startup operation, not an underrun recovery
+                // delay. Once playback begins, resume as soon as new data
+                // arrives instead of waiting for another full prebuffer.
                 return 0;
             }
             if (!primed && available < reserve) {
@@ -133,7 +134,9 @@ namespace dsp::sink {
             }
             consumed.store(tail + n, std::memory_order_release);
             if (n < frames) {
-                primed = false;
+                // This callback consumed every available frame and already
+                // zero-filled the remainder. Keep playback primed so the next
+                // packet is rendered immediately when it reaches the queue.
                 shortReads.fetch_add(1, std::memory_order_relaxed);
             }
             return n;
@@ -147,7 +150,7 @@ namespace dsp::sink {
         std::atomic<uint64_t> shortReads { 0 };
         std::atomic<uint32_t> packetFrames { 0 };
         std::atomic<bool> active { false };
-        bool primed = false; // callback-owned until the device is stopped
+        bool primed = false; // startup prebuffer completed; callback-owned until stopped
         std::mutex waitMutex;
         std::condition_variable stopWake;
     };
