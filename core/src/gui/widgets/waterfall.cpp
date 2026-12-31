@@ -3,6 +3,7 @@
 #include <gui/widgets/waterfall_rebuild_policy.h>
 #include <gui/widgets/waterfall_transition_policy.h>
 #include <gui/widgets/waterfall_contrast_policy.h>
+#include <gui/widgets/waterfall_zoom_policy.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imutils.h>
@@ -72,31 +73,11 @@ inline void printAndScale(double freq, char* buf) {
     }
 }
 
-inline void doZoom(int offset, int width, int inSize, int outSize, float* in, float* out) {
-    // NOTE: REMOVE THAT SHIT, IT'S JUST A HACKY FIX
-    if (offset < 0) {
-        offset = 0;
-    }
-    if (width > 524288) {
-        width = 524288;
-    }
-
-    float factor = (float)width / (float)outSize;
-    float sFactor = ceilf(factor);
-    float uFactor;
-    float id = offset;
-    float maxVal;
-    int sId;
-    for (int i = 0; i < outSize; i++) {
-        maxVal = -INFINITY;
-        sId = (int)id;
-        uFactor = (sId + sFactor > inSize) ? sFactor - ((sId + sFactor) - inSize) : sFactor;
-        for (int j = 0; j < uFactor; j++) {
-            if (in[sId + j] > maxVal) { maxVal = in[sId + j]; }
-        }
-        out[i] = maxVal;
-        id += factor;
-    }
+inline void doZoom(int offset, int width, int inSize, int outSize, const float* in, float* out) {
+    // Integer bin boundaries keep max-pooling deterministic and guarantee
+    // every read stays inside the selected FFT window, even at band edges.
+    // For zoom-in, multiple output pixels intentionally reuse the same bin.
+    waterfall_zoom_policy::resampleMax(offset, width, inSize, outSize, in, out);
 }
 
 // Batch the FFT's independent one-pixel vertical shadows using the same
@@ -1042,7 +1023,6 @@ namespace ImGui {
         const int remainingRows =
             waterfallRebuildInitialCount - waterfallRebuildProcessedRows;
         const int rowsToProcess = std::min(rowsPerBatch, remainingRows);
-        const float dataRange = waterfallMax - waterfallMin;
 
         // Visit oldest rows first. The raw FFT ring can receive new frames
         // between UI frames; this order protects the rows that would otherwise
@@ -1064,10 +1044,9 @@ namespace ImGui {
                        &rawFFTs[(size_t)sourceRow * rawFFTSize],
                        waterfallRebuildTempData.data());
                 for (int x = 0; x < dataWidth; x++) {
-                    const float pixel =
-                        (std::clamp<float>(waterfallRebuildTempData[x], waterfallMin, waterfallMax)
-                         - waterfallMin) / dataRange;
-                    output[x] = waterfallPallet[(int)(pixel * (WATERFALL_RESOLUTION - 1))];
+                    const int colorIndex = waterfall_zoom_policy::colorIndex(
+                        waterfallRebuildTempData[x], waterfallMin, waterfallMax, WATERFALL_RESOLUTION);
+                    output[x] = waterfallPallet[colorIndex];
                 }
             }
 
@@ -1585,21 +1564,15 @@ namespace ImGui {
                         waterfallRebuildForContrast, waterfallRebuildPending, waterfallRebuildActive);
                 const float displayedMin = retainDisplayedContrast ? waterfallDisplayedMin : waterfallMin;
                 const float displayedMax = retainDisplayedContrast ? waterfallDisplayedMax : waterfallMax;
-                const float displayedRange = displayedMax - displayedMin;
-                const float requestedRange = waterfallMax - waterfallMin;
                 for (int j = 0; j < dataWidth; j++) {
-                    const float displayedPixel =
-                        (std::clamp<float>(latestFFT[j], displayedMin, displayedMax) - displayedMin)
-                        / displayedRange;
-                    const int displayedId = (int)(displayedPixel * (WATERFALL_RESOLUTION - 1));
+                    const int displayedId = waterfall_zoom_policy::colorIndex(
+                        latestFFT[j], displayedMin, displayedMax, WATERFALL_RESOLUTION);
                     newestRow[j] = waterfallPallet[displayedId];
 
                     if (rebuildLiveRow != NULL) {
                         if (retainDisplayedContrast) {
-                            const float requestedPixel =
-                                (std::clamp<float>(latestFFT[j], waterfallMin, waterfallMax) - waterfallMin)
-                                / requestedRange;
-                            const int requestedId = (int)(requestedPixel * (WATERFALL_RESOLUTION - 1));
+                            const int requestedId = waterfall_zoom_policy::colorIndex(
+                                latestFFT[j], waterfallMin, waterfallMax, WATERFALL_RESOLUTION);
                             rebuildLiveRow[j] = waterfallPallet[requestedId];
                         }
                         else {

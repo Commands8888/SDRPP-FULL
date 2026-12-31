@@ -90,6 +90,7 @@ bash ../scripts/test_waterfall_rebuild_policy.sh
 # Verify smooth Waterfall and FFT transition interpolation.
 bash ../scripts/test_waterfall_transition_policy.sh
 bash ../scripts/test_waterfall_contrast_policy.sh
+bash ../scripts/test_waterfall_zoom_policy.sh
 if [ "${RUN_DSD_TESTS:-false}" = "true" ]; then
     # Run while this build container is alive, before packaging/upload.
     bash ../scripts/test_radio_gui_modes.sh "$PWD"
