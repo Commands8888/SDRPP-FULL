@@ -5,7 +5,8 @@ endif ()
 set(_glfw_wayland_source "${GLFW_SOURCE_DIR}/src/wl_window.c")
 set(_glfw_wayland_platform_header "${GLFW_SOURCE_DIR}/src/wl_platform.h")
 set(_glfw_wayland_monitor_source "${GLFW_SOURCE_DIR}/src/wl_monitor.c")
-foreach (_glfw_file IN ITEMS "${_glfw_wayland_source}" "${_glfw_wayland_platform_header}" "${_glfw_wayland_monitor_source}")
+set(_glfw_x11_source "${GLFW_SOURCE_DIR}/src/x11_window.c")
+foreach (_glfw_file IN ITEMS "${_glfw_wayland_source}" "${_glfw_wayland_platform_header}" "${_glfw_wayland_monitor_source}" "${_glfw_x11_source}")
     if (NOT EXISTS "${_glfw_file}")
         message(FATAL_ERROR "The pinned GLFW Wayland source file was not found: ${_glfw_file}")
     endif ()
@@ -132,7 +133,78 @@ if (_glfw_hotplug_cleanup_position EQUAL -1)
     endif ()
     string(REPLACE "${_glfw_free_monitor_old}" "${_glfw_free_monitor_new}"
         _glfw_wayland_monitor_content "${_glfw_wayland_monitor_content}")
-    file(WRITE "${_glfw_wayland_monitor_source}" "${_glfw_wayland_monitor_content}")
+    file(WRITE "\${_glfw_wayland_monitor_source}" "\${_glfw_wayland_monitor_content}")
 endif ()
 
-message(STATUS "Applied SDR++ Wayland surface-output monitor query to GLFW 3.5.1")
+# GLFW 3.5.1 can spin forever while waiting for VisibilityNotify when Xlib
+# already has unrelated events queued. waitForX11Event() returns immediately
+# whenever XPending() is non-zero, so its timeout never advances. Wait directly
+# on the X connection socket after the event-specific XCheck* query instead.
+# The same wait pattern is used by the _NET_FRAME_EXTENTS handshake.
+file(READ "\${_glfw_x11_source}" _glfw_x11_content)
+set(_glfw_x11_wait_helper_old [=[
+static GLFWbool waitForX11Event(double* timeout)
+{
+    struct pollfd fd = { ConnectionNumber(_glfw.x11.display), POLLIN };
+
+    while (!XPending(_glfw.x11.display))
+    {
+        if (!_glfwPollPOSIX(&fd, 1, timeout))
+            return GLFW_FALSE;
+    }
+
+    return GLFW_TRUE;
+}
+]=])
+set(_glfw_x11_wait_helper_new [=[
+static GLFWbool waitForX11Event(double* timeout)
+{
+    struct pollfd fd = { ConnectionNumber(_glfw.x11.display), POLLIN };
+
+    while (!XPending(_glfw.x11.display))
+    {
+        if (!_glfwPollPOSIX(&fd, 1, timeout))
+            return GLFW_FALSE;
+    }
+
+    return GLFW_TRUE;
+}
+
+// Waits for new X11 socket data without treating unrelated events already
+// queued inside Xlib as a reason to return immediately.
+static GLFWbool waitForX11SocketEvent(double* timeout)
+{
+    struct pollfd fd = { ConnectionNumber(_glfw.x11.display), POLLIN };
+    return _glfwPollPOSIX(&fd, 1, timeout);
+}
+]=])
+string(FIND "\${_glfw_x11_content}" "static GLFWbool waitForX11SocketEvent" _glfw_x11_socket_wait_position)
+if (_glfw_x11_socket_wait_position EQUAL -1)
+    string(FIND "\${_glfw_x11_content}" "\${_glfw_x11_wait_helper_old}" _glfw_x11_wait_helper_position)
+    if (_glfw_x11_wait_helper_position EQUAL -1)
+        message(FATAL_ERROR "Could not locate the expected GLFW 3.5.1 X11 event-wait helper")
+    endif ()
+    string(REPLACE "\${_glfw_x11_wait_helper_old}" "\${_glfw_x11_wait_helper_new}"
+        _glfw_x11_content "\${_glfw_x11_content}")
+endif ()
+
+string(FIND "\${_glfw_x11_content}" "if (!waitForX11SocketEvent(&timeout))" _glfw_x11_visibility_wait_position)
+if (_glfw_x11_visibility_wait_position EQUAL -1)
+    string(FIND "\${_glfw_x11_content}" "if (!waitForX11Event(&timeout))" _glfw_x11_old_wait_position)
+    if (_glfw_x11_old_wait_position EQUAL -1)
+        message(FATAL_ERROR "Could not locate the GLFW 3.5.1 X11 visibility/frame-extents wait calls")
+    endif ()
+    string(REPLACE "if (!waitForX11Event(&timeout))" "if (!waitForX11SocketEvent(&timeout))"
+        _glfw_x11_content "\${_glfw_x11_content}")
+endif ()
+
+# Both waits must use the socket-specific path (window visibility and the
+# _NET_FRAME_EXTENTS handshake); leave generic event polling unchanged.
+string(REGEX MATCHALL "waitForX11SocketEvent\\(&timeout\\)" _glfw_x11_socket_wait_calls "\${_glfw_x11_content}")
+list(LENGTH _glfw_x11_socket_wait_calls _glfw_x11_socket_wait_count)
+if (NOT _glfw_x11_socket_wait_count EQUAL 2)
+    message(FATAL_ERROR "Expected exactly two bounded X11 socket waits, found \${_glfw_x11_socket_wait_count}")
+endif ()
+file(WRITE "\${_glfw_x11_source}" "\${_glfw_x11_content}")
+
+message(STATUS "Applied SDR++ Wayland output tracking and bounded X11 event waits to GLFW 3.5.1")
