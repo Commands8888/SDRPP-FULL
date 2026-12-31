@@ -18,6 +18,7 @@
 #include <vector>
 #include <ctime>
 #include <cstdlib>
+#include <limits>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -25,6 +26,13 @@ SDRPP_MOD_INFO{"mode_integration", "Radio mode integration test", "SDRPP-FULL te
 
 static std::atomic<uint64_t> deviceFrames { 0 };
 static std::atomic<uint64_t> deviceMissingFrames { 0 };
+static std::atomic<uint64_t> deviceCallbacks { 0 };
+static std::atomic<uint64_t> deviceShortCallbacks { 0 };
+static std::atomic<uint64_t> deviceEmptyCallbacks { 0 };
+static std::atomic<uint64_t> deviceBufferUnderruns { 0 };
+static std::atomic<uint64_t> deviceMaxCallbackLatenessUs { 0 };
+static std::atomic<uint32_t> deviceMinQueuedFrames { std::numeric_limits<uint32_t>::max() };
+static std::atomic<uint64_t> audioProducedFrames { 0 };
 class SimulatedAudioSink : public SinkManager::Sink {
 public:
     SimulatedAudioSink(SinkManager::Stream* stream) : stream(stream),rate(stream->getSampleRate()) {
@@ -41,22 +49,47 @@ public:
     ~SimulatedAudioSink() override { stop();stream->srChange.unbindHandler(&rateHandler); }
     void start() override {
         if(running) return;
-        const bool burstTest=std::getenv("SDRPP_TEST_CONTINUITY")!=nullptr;
-        unsigned frames=burstTest?rate/60:rate/100;
-        buffer.configure(rate,frames);buffer.start();
-        stopping=false;running=true;
-        device=std::thread([this,frames,burstTest] {
+        const bool continuityCadence=std::getenv("SDRPP_TEST_CONTINUITY")!=nullptr;
+        const unsigned frames=continuityCadence?rate/60:rate/100;
+        buffer.configure(rate,frames);
+        buffer.start();
+        stopping=false;
+        running=true;
+        device=std::thread([this,frames] {
             std::vector<dsp::stereo_t> out(frames);
-            auto next=std::chrono::steady_clock::now();
+            using Clock=std::chrono::steady_clock;
+            const auto period=std::chrono::nanoseconds(uint64_t(frames)*1000000000/rate);
+            auto next=Clock::now();
             while(!stopping.load()) {
-                const unsigned batch=burstTest?4:1;
-                for(unsigned period=0;period<batch;++period) {
-                    unsigned got=buffer.renderStereo(out.data(),frames);
-                    deviceFrames+=got;
-                    deviceMissingFrames+=frames-got;
-                    for(auto x:out) if(!std::isfinite(x.l)||!std::isfinite(x.r)) std::abort();
+                const auto callbackAt=Clock::now();
+                const auto lateness=std::chrono::duration_cast<std::chrono::microseconds>(callbackAt-next).count();
+                if(lateness>0) {
+                    uint64_t current=deviceMaxCallbackLatenessUs.load(std::memory_order_relaxed);
+                    while(uint64_t(lateness)>current &&
+                          !deviceMaxCallbackLatenessUs.compare_exchange_weak(current,uint64_t(lateness),std::memory_order_relaxed)) {}
                 }
-                next+=std::chrono::nanoseconds(uint64_t(frames)*batch*1000000000/rate);
+
+                const uint32_t queued=buffer.queued();
+                uint32_t minimum=deviceMinQueuedFrames.load(std::memory_order_relaxed);
+                while(queued<minimum &&
+                      !deviceMinQueuedFrames.compare_exchange_weak(minimum,queued,std::memory_order_relaxed)) {}
+
+                const uint64_t underrunsBefore=buffer.underruns();
+                const unsigned got=buffer.renderStereo(out.data(),frames);
+                const uint64_t underrunsAfter=buffer.underruns();
+                deviceFrames.fetch_add(got,std::memory_order_relaxed);
+                deviceMissingFrames.fetch_add(frames-got,std::memory_order_relaxed);
+                deviceCallbacks.fetch_add(1,std::memory_order_relaxed);
+                if(got<frames) {
+                    deviceShortCallbacks.fetch_add(1,std::memory_order_relaxed);
+                    if(!got) deviceEmptyCallbacks.fetch_add(1,std::memory_order_relaxed);
+                }
+                if(underrunsAfter>underrunsBefore) {
+                    deviceBufferUnderruns.fetch_add(underrunsAfter-underrunsBefore,std::memory_order_relaxed);
+                }
+                for(auto x:out) if(!std::isfinite(x.l)||!std::isfinite(x.r)) std::abort();
+
+                next+=period;
                 std::this_thread::sleep_until(next);
             }
         });
@@ -67,6 +100,7 @@ public:
         device.join();running=false;
     }
     void menuHandler() override {}
+    uint32_t queueCapacity() const { return buffer.capacity(); }
 private:
     SinkManager::Stream* stream;
     unsigned rate;
@@ -93,7 +127,9 @@ public:
         sink.ctx = this;
         sink.create = [](SinkManager::Stream* stream, std::string name, void* ctx) -> SinkManager::Sink* {
             static_cast<ModeIntegration*>(ctx)->audioStream = stream;
-            return new SimulatedAudioSink(stream);
+            auto* simulated = new SimulatedAudioSink(stream);
+            static_cast<ModeIntegration*>(ctx)->audioSink = simulated;
+            return simulated;
         };
         sigpath::sinkManager.registerSinkProvider("Mode test sink", sink);
         frames.handler = [](MainWindow::FrameDrawArgs, void* ctx) { static_cast<ModeIntegration*>(ctx)->frame(); };
@@ -188,7 +224,7 @@ private:
         const auto now=Clock::now();
         if(!qualityConfigured) {
             if(position==sequence.size()) {
-                std::printf("OK: GUI continuity checked nine analog modes for inserted silence and eleven modes for FFT/control liveness with 2.4 MHz NR and four-period audio bursts\n");
+                std::printf("OK: GUI continuity checked nine analog modes for inserted silence and eleven modes for FFT/control liveness with 2.4 MHz NR at a steady 60 Hz sink cadence\n");
                 finished=true;
                 glfwSetWindowShouldClose(glfwGetCurrentContext(),GLFW_TRUE);
                 return;
@@ -205,7 +241,16 @@ private:
         if(now-qualityModeAt<std::chrono::milliseconds(600)) return;
         auto fft=gui::waterfall.getFFTFrameIndex();
         if(!qualityCollecting) {
-            qualityFrames=deviceFrames.load();qualityMissing=deviceMissingFrames.load();
+            qualityFrames=deviceFrames.load();
+            qualityMissing=deviceMissingFrames.load();
+            qualityCallbacks=deviceCallbacks.load();
+            qualityShortCallbacks=deviceShortCallbacks.load();
+            qualityEmptyCallbacks=deviceEmptyCallbacks.load();
+            qualityBufferUnderruns=deviceBufferUnderruns.load();
+            qualityProducedFrames=audioProducedFrames.load();
+            qualityAudioPackets=audioBuffers.load();
+            deviceMinQueuedFrames.store(std::numeric_limits<uint32_t>::max(),std::memory_order_relaxed);
+            deviceMaxCallbackLatenessUs.store(0,std::memory_order_relaxed);
             audioPacketMax=0;
             qualityFFT=0;lastQualityFFT=fft;qualityDropped=rtlIngress.droppedPackets();
             qualityAt=lastQualityFFTAt=now;qualityMaxFFTGap=0;qualityCollecting=true;
@@ -221,12 +266,44 @@ private:
         auto frames=deviceFrames.load()-qualityFrames;
         auto missing=deviceMissingFrames.load()-qualityMissing;
         auto dropped=rtlIngress.droppedPackets()-qualityDropped;
-        std::printf("GUI continuity mode=%d audio frames=%llu missing=%llu FFT frames=%llu maximum FFT gap=%lld us IQ drops=%llu largest audio packet=%u\n",sequence[position],
-            (unsigned long long)frames,(unsigned long long)missing,(unsigned long long)qualityFFT,qualityMaxFFTGap,(unsigned long long)dropped,audioPacketMax.load());
+        const double measurementSeconds=std::chrono::duration<double>(now-qualityAt).count();
+        const uint64_t expectedProducerFrames=audioStream
+            ? static_cast<uint64_t>(audioStream->getSampleRate()*measurementSeconds) : 0;
+        const auto callbacks=deviceCallbacks.load()-qualityCallbacks;
+        const auto shortCallbacks=deviceShortCallbacks.load()-qualityShortCallbacks;
+        const auto emptyCallbacks=deviceEmptyCallbacks.load()-qualityEmptyCallbacks;
+        const auto bufferUnderruns=deviceBufferUnderruns.load()-qualityBufferUnderruns;
+        const auto producedFrames=audioProducedFrames.load()-qualityProducedFrames;
+        const auto producedPackets=audioBuffers.load()-qualityAudioPackets;
+        auto minQueued=deviceMinQueuedFrames.load(std::memory_order_relaxed);
+        if(minQueued==std::numeric_limits<uint32_t>::max()) minQueued=0;
+        const auto maxCallbackLateness=deviceMaxCallbackLatenessUs.load(std::memory_order_relaxed);
+        std::printf("GUI continuity mode=%d audio frames=%llu missing=%llu DSP produced=%llu/%llu packets=%llu callbacks=%llu short=%llu empty=%llu buffer underruns=%llu min queued=%u/%u max callback lateness=%llu us FFT frames=%llu maximum FFT gap=%lld us IQ drops=%llu largest audio packet=%u\n",sequence[position],
+            (unsigned long long)frames,(unsigned long long)missing,(unsigned long long)producedFrames,
+            (unsigned long long)expectedProducerFrames,(unsigned long long)producedPackets,
+            (unsigned long long)callbacks,(unsigned long long)shortCallbacks,
+            (unsigned long long)emptyCallbacks,(unsigned long long)bufferUnderruns,
+            minQueued,audioSink?audioSink->queueCapacity():0,
+            (unsigned long long)maxCallbackLateness,(unsigned long long)qualityFFT,
+            qualityMaxFFTGap,(unsigned long long)dropped,audioPacketMax.load());
         std::fflush(stdout);
         // With a non-digital input DSD/oldDSD need not synthesize speech. Their
         // source, controls and FFT must keep running while the decoder waits.
-        if(sequence[position]<0x1300 && (!frames || missing)) fail("inserted silence during steady analog playback");
+        if(sequence[position]<0x1300 && (!frames || missing)) {
+            if(!producedFrames || !producedPackets) {
+                fail("DSP audio producer stopped: the upstream Radio audio stream did not deliver frames");
+            }
+            if(expectedProducerFrames && producedFrames < expectedProducerFrames * 95 / 100) {
+                fail("DSP audio production fell below 95% of real-time; inspect demodulator/AF-chain output");
+            }
+            if(bufferUnderruns) {
+                fail("AudioBuffer consumer starved after playback was primed; inspect ring occupancy and callback cadence");
+            }
+            if(maxCallbackLateness > 20000) {
+                fail("simulated audio consumer missed its callback deadline by over 20 ms");
+            }
+            fail("AudioBuffer remained in its prebuffer state while upstream DSP was producing audio");
+        }
         if(qualityFFT<3 || qualityMaxFFTGap>200000 || now-lastQualityFFTAt>std::chrono::milliseconds(200)) fail("FFT publication stalled during playback");
         if(dropped) fail("IQ packet loss during steady continuity test");
         ++position;qualityConfigured=false;
@@ -254,6 +331,7 @@ private:
                 for (int i = 0; i < count; ++i)
                     if (!std::isfinite(data[i].l) || !std::isfinite(data[i].r)) self->invalidAudio = true;
                 self->audioBuffers++;
+                audioProducedFrames.fetch_add(static_cast<uint64_t>(count),std::memory_order_relaxed);
                 unsigned largest=self->audioPacketMax.load();
                 while(unsigned(count)>largest && !self->audioPacketMax.compare_exchange_weak(largest,unsigned(count))) {}
             }, this);
@@ -331,6 +409,7 @@ private:
     std::atomic<unsigned> audioPacketMax{0};
     dsp::stream<dsp::stereo_t>* audioInput = nullptr;
     SinkManager::Stream* audioStream = nullptr;
+    SimulatedAudioSink* audioSink = nullptr;
     dsp::sink::Handler<dsp::stereo_t> audio;
     std::thread worker;
     RTLSDRIQBuffer rtlIngress;
@@ -345,6 +424,8 @@ private:
     bool nrTest = false;
     bool continuityTest=false,qualityConfigured=false,qualityCollecting=false;
     uint64_t qualityFrames=0,qualityMissing=0,qualityFFT=0,lastQualityFFT=0,qualityDropped=0;
+    uint64_t qualityCallbacks=0,qualityShortCallbacks=0,qualityEmptyCallbacks=0,qualityBufferUnderruns=0;
+    uint64_t qualityProducedFrames=0,qualityAudioPackets=0;
     long long qualityMaxFFTGap=0;
     std::chrono::steady_clock::time_point qualityModeAt,qualityAt,lastQualityFFTAt;
     std::chrono::steady_clock::time_point startedAt;
