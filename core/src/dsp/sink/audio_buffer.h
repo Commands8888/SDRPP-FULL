@@ -103,7 +103,14 @@ namespace dsp::sink {
             const uint32_t reserve = std::min<uint64_t>(capacity(),
                 uint64_t(primeFrames) + packetFrames.load(std::memory_order_relaxed));
             if (!available) {
-                if (primed) { shortReads.fetch_add(1, std::memory_order_relaxed); }
+                if (primed) {
+                    shortReads.fetch_add(1, std::memory_order_relaxed);
+                }
+                else {
+                    // Before first playback, an empty callback resets the
+                    // startup wait; after priming, preserve the live state.
+                    primeWait = 0;
+                }
                 // Priming is a startup operation, not an underrun recovery
                 // delay. Once playback begins, resume as soon as new data
                 // arrives instead of waiting for another full prebuffer.
