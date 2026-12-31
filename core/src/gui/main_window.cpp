@@ -216,9 +216,8 @@ void MainWindow::init() {
     fftMin = core::configManager.conf["min"];
     fftMax = core::configManager.conf["max"];
     gui::waterfall.setFFTMin(fftMin);
-    gui::waterfall.setWaterfallMin(fftMin);
     gui::waterfall.setFFTMax(fftMax);
-    gui::waterfall.setWaterfallMax(fftMax);
+    gui::waterfall.setWaterfallRange(fftMin, fftMax);
 
     double frequency = core::configManager.conf["frequency"];
 
@@ -929,8 +928,7 @@ void MainWindow::draw() {
 
     gui::waterfall.setFFTMin(fftMin);
     gui::waterfall.setFFTMax(fftMax);
-    gui::waterfall.setWaterfallMin(fftMin);
-    gui::waterfall.setWaterfallMax(fftMax);
+    gui::waterfall.setWaterfallRange(fftMin, fftMax);
 
 #ifdef __ANDROID__
     // Exit confirmation, requested by holding the hamburger menu button.

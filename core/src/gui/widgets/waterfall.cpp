@@ -2,6 +2,7 @@
 #include <gui/widgets/waterfall_ring_buffer.h>
 #include <gui/widgets/waterfall_rebuild_policy.h>
 #include <gui/widgets/waterfall_transition_policy.h>
+#include <gui/widgets/waterfall_contrast_policy.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imutils.h>
@@ -890,7 +891,15 @@ namespace ImGui {
         return true;
     }
 
-    void WaterFall::updateWaterfallFb() {
+    void WaterFall::updateWaterfallFb(bool contrastOnly) {
+        // Keep the last fully displayed contrast until the replacement history
+        // has been rebuilt. Generic view/size rebuilds inherit this state when
+        // they interrupt a pending contrast update.
+        const bool continuingContrastRebuild =
+            waterfall_contrast_policy::useCommittedRange(
+                waterfallRebuildForContrast, waterfallRebuildPending, waterfallRebuildActive);
+        waterfallRebuildForContrast = contrastOnly || continuingContrastRebuild;
+
         // A new view invalidates an in-progress rebuild. The next draw starts
         // from the final view after the interaction has settled.
         if (viewBandwidth != lastFFTViewBandwidth || viewOffset != lastFFTViewOffset) {
@@ -1098,6 +1107,12 @@ namespace ImGui {
         waterfallUpdate = true;
         waterfallRebuildActive = false;
         waterfallRebuildPending = false;
+        // Publish the new range only after its complete history is ready.
+        // pushFFT() keeps drawing live rows with these committed limits until
+        // the inactive texture is ready for the existing crossfade.
+        waterfallDisplayedMin = waterfallMin;
+        waterfallDisplayedMax = waterfallMax;
+        waterfallRebuildForContrast = false;
     }
 
     void WaterFall::drawBandPlan() {
@@ -1560,18 +1575,44 @@ namespace ImGui {
                                    + ((size_t)queueRow * dataWidth);
                     waterfallRebuildNewFrameCount++;
                 }
-                const float dataRange = waterfallMax - waterfallMin;
+
+                // While a contrast rebuild is pending/active, keep the visible
+                // texture on its last committed range. The rebuild queue gets
+                // the requested range separately, so the old image never mixes
+                // old-history and new-live rows with different contrast.
+                const bool retainDisplayedContrast =
+                    waterfall_contrast_policy::useCommittedRange(
+                        waterfallRebuildForContrast, waterfallRebuildPending, waterfallRebuildActive);
+                const float displayedMin = retainDisplayedContrast ? waterfallDisplayedMin : waterfallMin;
+                const float displayedMax = retainDisplayedContrast ? waterfallDisplayedMax : waterfallMax;
+                const float displayedRange = displayedMax - displayedMin;
+                const float requestedRange = waterfallMax - waterfallMin;
                 for (int j = 0; j < dataWidth; j++) {
-                    const float pixel = (std::clamp<float>(latestFFT[j], waterfallMin, waterfallMax)
-                                         - waterfallMin) / dataRange;
-                    const int id = (int)(pixel * (WATERFALL_RESOLUTION - 1));
-                    newestRow[j] = waterfallPallet[id];
-                    if (rebuildLiveRow != NULL) { rebuildLiveRow[j] = newestRow[j]; }
+                    const float displayedPixel =
+                        (std::clamp<float>(latestFFT[j], displayedMin, displayedMax) - displayedMin)
+                        / displayedRange;
+                    const int displayedId = (int)(displayedPixel * (WATERFALL_RESOLUTION - 1));
+                    newestRow[j] = waterfallPallet[displayedId];
+
+                    if (rebuildLiveRow != NULL) {
+                        if (retainDisplayedContrast) {
+                            const float requestedPixel =
+                                (std::clamp<float>(latestFFT[j], waterfallMin, waterfallMax) - waterfallMin)
+                                / requestedRange;
+                            const int requestedId = (int)(requestedPixel * (WATERFALL_RESOLUTION - 1));
+                            rebuildLiveRow[j] = waterfallPallet[requestedId];
+                        }
+                        else {
+                            rebuildLiveRow[j] = newestRow[j];
+                        }
+                    }
                 }
 
-                // A pending full rebuild already covers all pixels. Otherwise
-                // remember each changed row once until the UI uploads it.
-                if (!waterfallTextureFullUpdate && !waterfallRebuildPending) {
+                // A generic pending rebuild already covers all pixels. A
+                // contrast rebuild keeps the committed image live while its
+                // replacement is prepared, so continue uploading those rows.
+                if (waterfall_contrast_policy::shouldUploadLiveRows(
+                        waterfallTextureFullUpdate, waterfallRebuildPending, waterfallRebuildForContrast)) {
                     if ((size_t)waterfallHead < waterfallRowDirty.size()) {
                         if (!waterfallRowDirty[waterfallHead]) {
                             waterfallRowDirty[waterfallHead] = 1;
@@ -1836,7 +1877,11 @@ namespace ImGui {
             return;
         }
         waterfallMin = min;
-        if (_fullUpdate) { updateWaterfallFb(); };
+        if (_fullUpdate) { updateWaterfallFb(true); }
+        else {
+            waterfallDisplayedMin = waterfallMin;
+            waterfallDisplayedMax = waterfallMax;
+        }
     }
 
     float WaterFall::getWaterfallMin() {
@@ -1849,11 +1894,29 @@ namespace ImGui {
             return;
         }
         waterfallMax = max;
-        if (_fullUpdate) { updateWaterfallFb(); };
+        if (_fullUpdate) { updateWaterfallFb(true); }
+        else {
+            waterfallDisplayedMin = waterfallMin;
+            waterfallDisplayedMax = waterfallMax;
+        }
     }
 
     float WaterFall::getWaterfallMax() {
         return waterfallMax;
+    }
+
+    void WaterFall::setWaterfallRange(float min, float max) {
+        std::lock_guard<std::recursive_mutex> lck(buf_mtx);
+        if (min == waterfallMin && max == waterfallMax) {
+            return;
+        }
+        waterfallMin = min;
+        waterfallMax = max;
+        if (_fullUpdate) { updateWaterfallFb(true); }
+        else {
+            waterfallDisplayedMin = waterfallMin;
+            waterfallDisplayedMax = waterfallMax;
+        }
     }
 
     void WaterFall::updateAllVFOs(bool checkRedrawRequired) {

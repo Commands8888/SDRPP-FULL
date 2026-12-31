@@ -119,6 +119,7 @@ namespace ImGui {
 
         void setWaterfallMax(float max);
         float getWaterfallMax();
+        void setWaterfallRange(float min, float max);
 
         void setZoom(double zoomLevel);
         void setOffset(double zoomOffset);
@@ -228,7 +229,7 @@ namespace ImGui {
         void processInputs();
         void onPositionChange();
         void onResize();
-        void updateWaterfallFb();
+        void updateWaterfallFb(bool contrastOnly = false);
         void updateFFTViewForCurrentView();
         void rebuildWaterfallFb();
         void updateWaterfallTexture();
@@ -237,6 +238,7 @@ namespace ImGui {
 
         bool waterfallUpdate = false;
         bool waterfallRebuildPending = false;
+        bool waterfallRebuildForContrast = false;
         bool waterfallTextureFullUpdate = true;
         bool waterfallTransitionPending = false;
         bool waterfallTransitionActive = false;
@@ -311,6 +313,8 @@ namespace ImGui {
         float fftMax;
         float waterfallMin;
         float waterfallMax;
+        float waterfallDisplayedMin = -70.0f;
+        float waterfallDisplayedMax = 0.0f;
 
         //std::vector<std::vector<float>> rawFFTs;
         int rawFFTSize;
