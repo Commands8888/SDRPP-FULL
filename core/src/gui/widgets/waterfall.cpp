@@ -176,6 +176,8 @@ namespace ImGui {
             glBindTexture(GL_TEXTURE_2D, texture);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         }
         glBindTexture(GL_TEXTURE_2D, 0);
         textureWidth = 0;
@@ -185,6 +187,16 @@ namespace ImGui {
         waterfallTransitionActive = false;
         waterfallTransitionPending = false;
         waterfallRebuildForView = false;
+        waterfallTransitionForView = false;
+        waterfallTransitionForContrastAfterView = false;
+        waterfallTransitionIsContrast = false;
+        waterfallViewTransitionActive = false;
+        waterfallViewTransitionTargetReady = false;
+        waterfallViewTransitionRequested = false;
+        textureViewBandwidth = 0.0;
+        textureViewOffset = 0.0;
+        transitionTextureViewBandwidth = 0.0;
+        transitionTextureViewOffset = 0.0;
         waterfallTransitionDurationMs = waterfall_transition_policy::WATERFALL_TRANSITION_MS;
         waterfallTextureFullUpdate = true;
     }
@@ -322,6 +334,25 @@ namespace ImGui {
     }
 
     void WaterFall::drawWaterfall() {
+        // Animate the frequency mapping of the currently visible texture.
+        // Unlike a crossfade, this keeps each peak single and fully opaque.
+        {
+            std::lock_guard<std::mutex> lck(texMtx);
+            if (waterfallViewTransitionRequested && !waterfallViewTransitionActive
+                && !waterfallTransitionActive && textureId != 0
+                && textureWidth == dataWidth && textureHeight == waterfallHeight
+                && std::isfinite(textureViewBandwidth) && textureViewBandwidth > 0.0
+                && std::isfinite(viewBandwidth) && viewBandwidth > 0.0) {
+                waterfallViewTransitionFromBandwidth = textureViewBandwidth;
+                waterfallViewTransitionFromOffset = textureViewOffset;
+                waterfallViewTransitionToBandwidth = viewBandwidth;
+                waterfallViewTransitionToOffset = viewOffset;
+                waterfallViewTransitionStart = std::chrono::steady_clock::now();
+                waterfallViewTransitionActive = true;
+                waterfallViewTransitionRequested = false;
+            }
+        }
+
         // draw() holds buf_mtx: rebuild the history in bounded slices after view input settles.
         if (waterfallRebuildPending || waterfallRebuildActive) {
             rebuildWaterfallFb();
@@ -332,7 +363,8 @@ namespace ImGui {
         }
         {
             std::lock_guard<std::mutex> lck(texMtx);
-            auto drawTexture = [&](GLuint texture, int head, ImU32 tint) {
+            auto drawTexture = [&](GLuint texture, int head, ImU32 tint,
+                                   float uvMinX, float uvMaxX) {
                 if (texture == 0) { return; }
                 const ImTextureID textureRef = (void*)(intptr_t)texture;
                 if (waterfallHeight > 0 && head > 0) {
@@ -344,38 +376,102 @@ namespace ImGui {
                     const ImVec2 splitPos(wfMax.x, wfMin.y + firstHeight);
 
                     window->DrawList->AddImage(textureRef, wfMin, splitPos,
-                                               ImVec2(0.0f, splitUv), ImVec2(1.0f, 1.0f), tint);
+                                               ImVec2(uvMinX, splitUv), ImVec2(uvMaxX, 1.0f), tint);
                     window->DrawList->AddImage(textureRef, ImVec2(wfMin.x, splitPos.y), wfMax,
-                                               ImVec2(0.0f, 0.0f), ImVec2(1.0f, splitUv), tint);
+                                               ImVec2(uvMinX, 0.0f), ImVec2(uvMaxX, splitUv), tint);
                 }
                 else {
                     window->DrawList->AddImage(textureRef, wfMin, wfMax,
-                                               ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+                                               ImVec2(uvMinX, 0.0f), ImVec2(uvMaxX, 1.0f), tint);
                 }
             };
 
+            bool drewVisibleTexture = false;
+            if (waterfallViewTransitionActive) {
+                const float elapsedMs = std::chrono::duration<float, std::milli>(
+                    std::chrono::steady_clock::now() - waterfallViewTransitionStart).count();
+                const float progress = elapsedMs
+                    / (float)waterfall_transition_policy::durationForViewChange(true);
+                const auto displayedView = waterfall_transition_policy::interpolateView(
+                    waterfallViewTransitionFromBandwidth, waterfallViewTransitionFromOffset,
+                    waterfallViewTransitionToBandwidth, waterfallViewTransitionToOffset, progress);
+                const auto uv = waterfall_transition_policy::textureUvRange(
+                    textureViewBandwidth, textureViewOffset,
+                    displayedView.bandwidth, displayedView.offset);
+                drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255),
+                            uv.minimum, uv.maximum);
+                drewVisibleTexture = true;
+
+                if (progress >= 1.0f && waterfallViewTransitionTargetReady) {
+                    if (waterfallTransitionForContrastAfterView) {
+                        // The spatial mapping now matches; only contrast is crossfaded.
+                        waterfallViewTransitionActive = false;
+                        waterfallViewTransitionTargetReady = false;
+                        waterfallTransitionActive = true;
+                        waterfallTransitionIsContrast = true;
+                        waterfallTransitionStart = std::chrono::steady_clock::now();
+                        waterfallTransitionDurationMs =
+                            waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+                    }
+                    else {
+                        std::swap(textureId, transitionTextureId);
+                        std::swap(textureHead, transitionTextureHead);
+                        std::swap(textureViewBandwidth, transitionTextureViewBandwidth);
+                        std::swap(textureViewOffset, transitionTextureViewOffset);
+                        waterfallViewTransitionActive = false;
+                        waterfallViewTransitionTargetReady = false;
+                        waterfallViewTransitionRequested = false;
+                        waterfallTransitionForContrastAfterView = false;
+                        waterfallTransitionIsContrast = false;
+                        drewVisibleTexture = false;
+                    }
+                }
+            }
+
             if (waterfallTransitionActive) {
+                if (!drewVisibleTexture) {
+                    float uvMinX = 0.0f;
+                    float uvMaxX = 1.0f;
+                    if (waterfallTransitionForContrastAfterView) {
+                        const auto uv = waterfall_transition_policy::textureUvRange(
+                            textureViewBandwidth, textureViewOffset, viewBandwidth, viewOffset);
+                        uvMinX = uv.minimum;
+                        uvMaxX = uv.maximum;
+                    }
+                    drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255),
+                                uvMinX, uvMaxX);
+                    drewVisibleTexture = true;
+                }
+
                 const float elapsedMs = std::chrono::duration<float, std::milli>(
                     std::chrono::steady_clock::now() - waterfallTransitionStart).count();
                 const float progress = elapsedMs / (float)std::max(
                     1, waterfallTransitionDurationMs);
                 const float alpha = waterfall_transition_policy::smoothstep(progress);
-                drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255));
                 drawTexture(transitionTextureId, transitionTextureHead,
-                            ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, alpha)));
+                            ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, alpha)),
+                            0.0f, 1.0f);
 
                 if (progress >= 1.0f) {
                     std::swap(textureId, transitionTextureId);
                     std::swap(textureHead, transitionTextureHead);
+                    std::swap(textureViewBandwidth, transitionTextureViewBandwidth);
+                    std::swap(textureViewOffset, transitionTextureViewOffset);
                     waterfallTransitionActive = false;
-                    waterfallTransitionDurationMs = waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+                    waterfallTransitionDurationMs =
+                        waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+                    waterfallTransitionForContrastAfterView = false;
+                    waterfallTransitionIsContrast = false;
                 }
+                drewVisibleTexture = true;
             }
-            else {
-                drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255));
+
+            if (!drewVisibleTexture) {
+                drawTexture(textureId, textureHead, IM_COL32(255, 255, 255, 255),
+                            0.0f, 1.0f);
             }
         }
-        
+
         ImVec2 mPos = ImGui::GetMousePos();
 
         if (ImGui::IsWindowHovered(ImGuiHoveredFlags_None) &&
@@ -882,15 +978,57 @@ namespace ImGui {
         // they interrupt a pending contrast update.
         const bool continuingContrastRebuild =
             waterfall_contrast_policy::useCommittedRange(
-                waterfallRebuildForContrast, waterfallRebuildPending, waterfallRebuildActive);
+                waterfallRebuildForContrast, waterfallRebuildPending, waterfallRebuildActive)
+            || waterfallTransitionIsContrast || waterfallTransitionForContrastAfterView;
         waterfallRebuildForContrast = contrastOnly || continuingContrastRebuild;
 
-        // A new view invalidates an in-progress rebuild. The next draw starts
-        // from the final view after the interaction has settled.
+        // Move the current texture's frequency window instead of crossfading
+        // two different views. Repeated input retargets from the current display.
         const bool viewChanged = viewBandwidth != lastFFTViewBandwidth
                                || viewOffset != lastFFTViewOffset;
         if (viewChanged) {
             waterfallRebuildForView = true;
+
+            if (waterfallViewTransitionActive && !waterfallTransitionActive) {
+                const float elapsedMs = std::chrono::duration<float, std::milli>(
+                    std::chrono::steady_clock::now() - waterfallViewTransitionStart).count();
+                const float progress = elapsedMs
+                    / (float)waterfall_transition_policy::durationForViewChange(true);
+                const auto displayedView = waterfall_transition_policy::interpolateView(
+                    waterfallViewTransitionFromBandwidth, waterfallViewTransitionFromOffset,
+                    waterfallViewTransitionToBandwidth, waterfallViewTransitionToOffset, progress);
+                waterfallViewTransitionFromBandwidth = displayedView.bandwidth;
+                waterfallViewTransitionFromOffset = displayedView.offset;
+                waterfallViewTransitionToBandwidth = viewBandwidth;
+                waterfallViewTransitionToOffset = viewOffset;
+                waterfallViewTransitionStart = std::chrono::steady_clock::now();
+                waterfallViewTransitionRequested = false;
+                waterfallViewTransitionTargetReady = false;
+                waterfallTransitionPending = false;
+                waterfallTransitionForView = false;
+                waterfallTransitionForContrastAfterView = false;
+            }
+            else if (!waterfallTransitionActive) {
+                waterfallViewTransitionRequested = true;
+                waterfallViewTransitionTargetReady = false;
+                waterfallTransitionPending = false;
+                waterfallTransitionForView = false;
+                waterfallTransitionForContrastAfterView = false;
+            }
+            else {
+                // Finish a same-view crossfade before the requested spatial move.
+                waterfallViewTransitionRequested = true;
+            }
+
+            // Drop dirty rows from any interrupted target. The completed rebuild
+            // will publish a fresh image at the latest frequency mapping.
+            if (textureId != 0 && textureWidth == dataWidth && textureHeight == waterfallHeight) {
+                waterfallTextureFullUpdate = false;
+                waterfallDirtyRows.clear();
+                std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
+                waterfallUpdate = false;
+            }
+
             updateFFTViewForCurrentView();
         }
         waterfallRebuildActive = false;
@@ -1087,9 +1225,12 @@ namespace ImGui {
         waterfallTransitionPending = textureWidth == dataWidth
                                   && textureHeight == waterfallHeight
                                   && textureId != 0 && transitionTextureId != 0;
-        waterfallTransitionDurationMs = waterfallTransitionPending
-            ? waterfall_transition_policy::durationForViewChange(waterfallRebuildForView)
-            : waterfall_transition_policy::WATERFALL_TRANSITION_MS;
+        waterfallTransitionForView = waterfallTransitionPending && waterfallRebuildForView;
+        waterfallTransitionForContrastAfterView =
+            waterfallTransitionForView && waterfallRebuildForContrast;
+        waterfallTransitionIsContrast =
+            waterfallTransitionPending && waterfallRebuildForContrast && !waterfallTransitionForView;
+        waterfallTransitionDurationMs = waterfall_transition_policy::WATERFALL_TRANSITION_MS;
         waterfallRebuildForView = false;
         std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
         waterfallDirtyRows.clear();
@@ -1189,7 +1330,6 @@ namespace ImGui {
         const bool dimensionsChanged =
             textureWidth != dataWidth || textureHeight != waterfallHeight;
         if (dimensionsChanged) {
-            // Both textures are initialized together after allocation or resize.
             const GLuint textures[] = { textureId, transitionTextureId };
             for (GLuint texture : textures) {
                 glBindTexture(GL_TEXTURE_2D, texture);
@@ -1200,37 +1340,48 @@ namespace ImGui {
             textureHeight = waterfallHeight;
             textureHead = waterfallHead;
             transitionTextureHead = waterfallHead;
+            textureViewBandwidth = viewBandwidth;
+            textureViewOffset = viewOffset;
+            transitionTextureViewBandwidth = viewBandwidth;
+            transitionTextureViewOffset = viewOffset;
             waterfallTransitionPending = false;
             waterfallTransitionActive = false;
+            waterfallTransitionForView = false;
+            waterfallTransitionForContrastAfterView = false;
+            waterfallTransitionIsContrast = false;
+            waterfallViewTransitionActive = false;
+            waterfallViewTransitionTargetReady = false;
+            waterfallViewTransitionRequested = false;
             waterfallTextureFullUpdate = false;
             waterfallDirtyRows.clear();
             std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
         }
         else {
             const bool startTransition = waterfallTransitionPending && !waterfallTransitionActive;
-            const GLuint uploadTexture = startTransition || waterfallTransitionActive
+            const bool uploadToTransitionTexture = startTransition || waterfallTransitionActive
+                                                || waterfallViewTransitionTargetReady;
+            const GLuint uploadTexture = uploadToTransitionTexture
                                        ? transitionTextureId : textureId;
             glBindTexture(GL_TEXTURE_2D, uploadTexture);
 
             bool uploadedFullImage = false;
             if (startTransition || waterfallTextureFullUpdate) {
-                // Upload the completed target into the inactive texture. The
-                // currently visible texture remains untouched for the fade.
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dataWidth, waterfallHeight,
                                 GL_RGBA, GL_UNSIGNED_BYTE, (uint8_t*)waterfallFb);
                 uploadedFullImage = true;
                 if (uploadTexture == transitionTextureId) {
                     transitionTextureHead = waterfallHead;
+                    transitionTextureViewBandwidth = viewBandwidth;
+                    transitionTextureViewOffset = viewOffset;
                 }
                 else {
                     textureHead = waterfallHead;
+                    textureViewBandwidth = viewBandwidth;
+                    textureViewOffset = viewOffset;
                 }
                 waterfallTextureFullUpdate = false;
             }
             else {
-                // Streaming updates are one row high. Merge adjacent dirty rows
-                // into contiguous uploads in case several FFT frames arrived
-                // between two UI frames.
                 std::sort(waterfallDirtyRows.begin(), waterfallDirtyRows.end());
                 size_t index = 0;
                 while (index < waterfallDirtyRows.size()) {
@@ -1262,8 +1413,17 @@ namespace ImGui {
 
             if (startTransition) {
                 waterfallTransitionPending = false;
-                waterfallTransitionActive = true;
-                waterfallTransitionStart = std::chrono::steady_clock::now();
+                if (waterfallTransitionForView && waterfallViewTransitionActive) {
+                    waterfallViewTransitionTargetReady = true;
+                }
+                else {
+                    waterfallTransitionActive = true;
+                    waterfallTransitionStart = std::chrono::steady_clock::now();
+                    if (waterfallTransitionForContrastAfterView) {
+                        waterfallTransitionIsContrast = true;
+                    }
+                }
+                waterfallTransitionForView = false;
             }
             std::fill(waterfallRowDirty.begin(), waterfallRowDirty.end(), 0);
             waterfallDirtyRows.clear();
@@ -1309,6 +1469,12 @@ namespace ImGui {
         if (dataWidth != lastDataWidth || waterfallHeight != lastWaterfallHeight) {
             waterfallTransitionPending = false;
             waterfallTransitionActive = false;
+            waterfallTransitionForView = false;
+            waterfallTransitionForContrastAfterView = false;
+            waterfallTransitionIsContrast = false;
+            waterfallViewTransitionActive = false;
+            waterfallViewTransitionTargetReady = false;
+            waterfallViewTransitionRequested = false;
         }
 
         if (waterfallVisible) {
@@ -1595,7 +1761,8 @@ namespace ImGui {
                 // A generic pending rebuild already covers all pixels. A
                 // contrast rebuild keeps the committed image live while its
                 // replacement is prepared, so continue uploading those rows.
-                if (waterfall_contrast_policy::shouldUploadLiveRows(
+                if (!waterfallRebuildForView
+                    && waterfall_contrast_policy::shouldUploadLiveRows(
                         waterfallTextureFullUpdate, waterfallRebuildPending, waterfallRebuildForContrast)) {
                     if ((size_t)waterfallHead < waterfallRowDirty.size()) {
                         if (!waterfallRowDirty[waterfallHead]) {
