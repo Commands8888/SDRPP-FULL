@@ -462,7 +462,6 @@ namespace ImGui {
                         waterfall_transition_policy::WATERFALL_TRANSITION_MS;
                     waterfallTransitionForContrastAfterView = false;
                     waterfallTransitionIsContrast = false;
-                    waterfallViewTransitionRequested = false;
                 }
                 drewVisibleTexture = true;
             }
