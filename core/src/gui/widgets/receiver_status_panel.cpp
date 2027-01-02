@@ -57,7 +57,7 @@ namespace {
 
     void drawFixedCellText(ImDrawList* drawList, const ImVec2& position,
                            const char* text, ImU32 color, float fontSize) {
-        const ImFont* font = ImGui::GetFont();
+        ImFont* font = ImGui::GetFont();
         const float cellWidth = fontSize * 0.62f;
         for (const char* ch = text; *ch != '\0'; ++ch) {
             char glyph[2] = { *ch, '\0' };
@@ -82,10 +82,6 @@ namespace {
         const float pivotX = (left + right) * 0.5f;
         const float pivotY = pos.y + height - 10.0f * scale;
         const float radius = height - 14.0f * scale;
-        const float labelSize = 7.0f * scale;
-        const float tickInner = radius - 2.0f * scale;
-        const float tickOuter = radius + 1.5f * scale;
-
         // The eight labels are visual reference points across the complete
         // -90..0 dBFS excursion. They do not introduce a second S-unit meter.
         static constexpr float tickFractions[] = {
@@ -94,30 +90,29 @@ namespace {
         static const char* tickLabels[] = {
             "S1", "S3", "S5", "S7", "S9", "+20", "+40", "+60"
         };
+        const float labelFontSize = 6.8f * scale;
+        const float labelY = pos.y + 20.0f * scale;
+        ImFont* font = ImGui::GetFont();
 
         ImVec2 arcPoints[25];
         for (int i = 0; i < 25; ++i) {
-            const float angle = 3.14159265358979323846f +
-                (3.14159265358979323846f * static_cast<float>(i) / 24.0f);
-            arcPoints[i] = ImVec2(pivotX + std::cos(angle) * radius,
-                                  pivotY + std::sin(angle) * radius);
+            const float t = static_cast<float>(i) / 24.0f;
+            const float x = left + (right - left) * t;
+            const float y = pos.y + 18.0f * scale - std::sin(3.14159265358979323846f * t) * 10.0f * scale;
+            arcPoints[i] = ImVec2(x, y);
         }
         drawList->AddPolyline(arcPoints, 25, kGraphite, false, std::max(1.0f, scale));
 
         for (int i = 0; i < 8; ++i) {
-            const float angle = 3.14159265358979323846f +
-                3.14159265358979323846f * tickFractions[i];
-            const float c = std::cos(angle);
-            const float s = std::sin(angle);
-            const ImVec2 a(pivotX + c * tickInner, pivotY + s * tickInner);
-            const ImVec2 b(pivotX + c * tickOuter, pivotY + s * tickOuter);
+            const float t = tickFractions[i];
+            const float x = left + (right - left) * t;
+            const float y = pos.y + 18.0f * scale - std::sin(3.14159265358979323846f * t) * 10.0f * scale;
             const ImU32 tickColor = i >= 5 ? kRed : kGraphite;
-            drawList->AddLine(a, b, tickColor, std::max(1.0f, scale));
-
-            const ImVec2 labelSizePx = ImGui::CalcTextSize(tickLabels[i]);
-            const float labelX = pivotX + c * (radius - 9.0f * scale) - labelSizePx.x * 0.5f;
-            const float labelY = pivotY + s * (radius - 9.0f * scale) - labelSizePx.y * 0.5f;
-            drawList->AddText(ImVec2(labelX, labelY), tickColor, tickLabels[i]);
+            drawList->AddLine(ImVec2(x, y - 2.0f * scale), ImVec2(x, y + 2.0f * scale),
+                              tickColor, std::max(1.0f, scale));
+            const float labelWidth = static_cast<float>(std::char_traits<char>::length(tickLabels[i])) * labelFontSize * 0.62f;
+            drawList->AddText(font, labelFontSize,
+                              ImVec2(x - labelWidth * 0.5f, labelY), tickColor, tickLabels[i]);
         }
 
         // A straight three-colour reference strip, independent of the signal
@@ -141,10 +136,10 @@ namespace {
         const float smoothing = 1.0f - std::exp(-dt * 18.0f);
         needlePosition += (target - needlePosition) * smoothing;
 
-        const float needleAngle = 3.14159265358979323846f +
-            3.14159265358979323846f * needlePosition;
-        const ImVec2 needleTip(pivotX + std::cos(needleAngle) * (radius - 4.0f * scale),
-                               pivotY + std::sin(needleAngle) * (radius - 4.0f * scale));
+        const float needleX = left + (right - left) * needlePosition;
+        const float needleY = pos.y + 18.0f * scale -
+            std::sin(3.14159265358979323846f * needlePosition) * 10.0f * scale;
+        const ImVec2 needleTip(needleX, needleY);
         drawList->AddLine(ImVec2(pivotX, pivotY), needleTip, kNeedle, std::max(1.25f, 1.25f * scale));
         drawList->AddCircleFilled(ImVec2(pivotX, pivotY), 2.0f * scale, kPivot);
     }
