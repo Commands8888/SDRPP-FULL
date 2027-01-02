@@ -1920,7 +1920,7 @@ namespace ImGui {
                 if (fftViewTransitionActive
                     && (fftViewTransitionWaiting || waterfallViewTransitionActive)
                     && fftTransitionFrom.size() == (size_t)dataWidth) {
-                    if (fftSmoothing) {
+                    if (fftSmoothing && smoothingBuf != NULL) {
                         std::lock_guard<std::mutex> smoothingLock(smoothingBufMtx);
                         volk_32f_s32f_multiply_32f(
                             waterfallViewLiveTempData.data(), waterfallViewLiveTempData.data(),
