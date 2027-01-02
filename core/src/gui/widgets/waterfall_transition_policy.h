@@ -28,6 +28,18 @@ namespace waterfall_transition_policy {
         double offset;
     };
 
+    inline double clampViewOffset(double offset, double viewBandwidth,
+                                  double wholeBandwidth) {
+        if (!std::isfinite(offset) || !std::isfinite(viewBandwidth)
+            || !std::isfinite(wholeBandwidth) || viewBandwidth <= 0.0
+            || wholeBandwidth <= 0.0) {
+            return 0.0;
+        }
+
+        const double maxOffset = std::max(0.0, (wholeBandwidth - viewBandwidth) / 2.0);
+        return std::clamp(offset, -maxOffset, maxOffset);
+    }
+
     struct UvRange {
         float minimum;
         float maximum;

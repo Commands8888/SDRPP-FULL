@@ -2184,6 +2184,28 @@ namespace ImGui {
         updateAllVFOs();
     }
 
+    void WaterFall::setCenterFrequencyAndViewOffset(double freq, double offset) {
+        std::lock_guard<std::recursive_mutex> lck(buf_mtx);
+        offset = waterfall_transition_policy::clampViewOffset(
+            offset, viewBandwidth, wholeBandwidth);
+
+        const bool centerChanged = centerFreq != freq;
+        const bool viewChanged = viewOffset != offset;
+
+        if (centerChanged || viewChanged) {
+            centerFreq = freq;
+            viewOffset = offset;
+            lowerFreq = (centerFreq + viewOffset) - (viewBandwidth / 2.0);
+            upperFreq = (centerFreq + viewOffset) + (viewBandwidth / 2.0);
+
+            // Publish the final tuning window once. Center tuning must not
+            // trigger an intermediate edge-view rebuild before offset zero.
+            if (_fullUpdate) { updateWaterfallFb(); }
+        }
+
+        updateAllVFOs();
+    }
+
     double WaterFall::getCenterFrequency() {
         return centerFreq;
     }
@@ -2237,12 +2259,8 @@ namespace ImGui {
         if (offset == viewOffset) {
             return;
         }
-        if (offset - (viewBandwidth / 2.0) < -(wholeBandwidth / 2.0)) {
-            offset = (viewBandwidth / 2.0) - (wholeBandwidth / 2.0);
-        }
-        if (offset + (viewBandwidth / 2.0) > (wholeBandwidth / 2.0)) {
-            offset = (wholeBandwidth / 2.0) - (viewBandwidth / 2.0);
-        }
+        offset = waterfall_transition_policy::clampViewOffset(
+            offset, viewBandwidth, wholeBandwidth);
         viewOffset = offset;
         lowerFreq = (centerFreq + viewOffset) - (viewBandwidth / 2.0);
         upperFreq = (centerFreq + viewOffset) + (viewBandwidth / 2.0);

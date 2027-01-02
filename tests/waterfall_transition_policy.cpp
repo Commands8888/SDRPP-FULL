@@ -31,6 +31,17 @@ int main() {
     assert(WATERFALL_ZOOM_TRANSITION_MS == WATERFALL_TRANSITION_MS);
     assert(FFT_TRANSITION_MS == WATERFALL_ZOOM_TRANSITION_MS);
 
+    // Center tuning publishes its final view offset directly, without an
+    // intermediate edge offset. Keep clamping identical to ordinary view pans.
+    assert(clampViewOffset(0.0, 200000.0, 8000000.0) == 0.0);
+    assert(clampViewOffset(1000000.0, 200000.0, 8000000.0) == 1000000.0);
+    assert(clampViewOffset(4000000.0, 200000.0, 8000000.0) == 3900000.0);
+    assert(clampViewOffset(-4000000.0, 200000.0, 8000000.0) == -3900000.0);
+    assert(clampViewOffset(100.0, 8000000.0, 8000000.0) == 0.0);
+    assert(clampViewOffset(100.0, 9000000.0, 8000000.0) == 0.0);
+    assert(clampViewOffset(std::numeric_limits<double>::quiet_NaN(),
+                           200000.0, 8000000.0) == 0.0);
+
     const View midpoint = interpolateView(10.0, -2.0, 2.0, 6.0, 0.5);
     assert(std::abs(midpoint.bandwidth - 6.0) < 0.0001);
     assert(std::abs(midpoint.offset - 2.0) < 0.0001);
