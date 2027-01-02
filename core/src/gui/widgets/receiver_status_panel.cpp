@@ -161,7 +161,7 @@ namespace {
 
         const float fontSize = 9.0f * scale;
         const float rowHeight = 14.0f * scale;
-        const float contentWidth = 12.0f * fontSize * 0.62f;
+        const float contentWidth = 14.0f * fontSize * 0.62f;
         const float textX = pos.x + (width - contentWidth) * 0.5f;
         const float textY = pos.y + (height - rowHeight * 2.0f) * 0.5f;
         drawFixedCellText(drawList, ImVec2(textX, textY), cache.utc, kClockText, fontSize);
