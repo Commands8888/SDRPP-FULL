@@ -91,7 +91,7 @@ namespace {
                                 IM_COL32(0, 0, 0, 65), rounding);
         drawList->AddRectFilled(pos, end, kBezel, rounding);
 
-        const float inset = 1.5f * scale;
+        const float inset = 2.5f * scale;
         const ImVec2 faceMin(pos.x + inset, pos.y + inset);
         const ImVec2 faceMax(end.x - inset, end.y - inset);
         drawList->AddRectFilledMultiColor(faceMin, faceMax,
@@ -195,13 +195,17 @@ namespace {
         const ImVec2 shadowMax(end.x + 1.0f * scale, end.y + 1.5f * scale);
         drawList->AddRectFilled(shadowMin, shadowMax,
                                 IM_COL32(0, 0, 0, 55), rounding);
-        drawList->AddRectFilledMultiColor(pos, end,
+        drawList->AddRectFilled(pos, end, IM_COL32(48, 55, 55, 255), rounding);
+        const float frameInset = 1.5f * scale;
+        const ImVec2 frameMin(pos.x + frameInset, pos.y + frameInset);
+        const ImVec2 frameMax(end.x - frameInset, end.y - frameInset);
+        drawList->AddRectFilledMultiColor(frameMin, frameMax,
                                           kClockFrameTopLeft, kClockFrameTopRight,
                                           kClockFrameBottomRight, kClockFrameBottomLeft);
-        drawList->AddRect(pos, end, IM_COL32(48, 55, 55, 255),
+        drawList->AddRect(pos, end, IM_COL32(39, 46, 46, 255),
                           rounding, 0, std::max(1.0f, scale));
 
-        const float inset = 4.0f * scale;
+        const float inset = 5.0f * scale;
         const ImVec2 screenMin(pos.x + inset, pos.y + inset);
         const ImVec2 screenMax(end.x - inset, end.y - inset);
         drawList->AddRectFilledMultiColor(screenMin, screenMax,
@@ -218,11 +222,15 @@ namespace {
 
         ImFont* font = ImGui::GetFont();
         const float fontSize = 10.2f * scale;
-        const float rowHeight = 14.0f * scale;
-        const float textY = pos.y + (height - rowHeight * 2.0f) * 0.5f;
+        const float rowGap = 1.0f * scale;
+        const ImVec2 utcSize = font->CalcTextSizeA(fontSize, 10000.0f, 0.0f, cache.utc);
+        const ImVec2 localSize = font->CalcTextSizeA(fontSize, 10000.0f, 0.0f, cache.local);
+        const float contentHeight = utcSize.y + rowGap + localSize.y;
+        const float textY = screenMin.y +
+                            ((screenMax.y - screenMin.y) - contentHeight) * 0.5f;
         drawCenteredClockLine(drawList, font, ImVec2(screenMin.x, textY),
                               screenMax.x - screenMin.x, fontSize, cache.utc);
-        drawCenteredClockLine(drawList, font, ImVec2(screenMin.x, textY + rowHeight),
+        drawCenteredClockLine(drawList, font, ImVec2(screenMin.x, textY + utcSize.y + rowGap),
                               screenMax.x - screenMin.x, fontSize, cache.local);
     }
 }
