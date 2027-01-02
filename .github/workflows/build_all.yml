@@ -73,7 +73,7 @@ jobs:
         - uses: actions/checkout@v5
         - name: Test smooth Waterfall view transitions and texture coverage
           run: |
-            c++ -std=c++17 -Wall -Wextra -Werror -Icore/src tests/waterfall_transition_policy.cpp -o "$RUNNER_TEMP/waterfall_transition_policy"
+            c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Icore/src tests/waterfall_transition_policy.cpp -o "$RUNNER_TEMP/waterfall_transition_policy"
             "$RUNNER_TEMP/waterfall_transition_policy"
 
     prepare:
