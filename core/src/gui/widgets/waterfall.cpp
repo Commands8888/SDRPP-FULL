@@ -1158,17 +1158,7 @@ namespace ImGui {
                 waterfallUpdate = false;
             }
 
-            const bool hasDisplayedSourceTexture =
-                waterfallVisible && textureId != 0
-                && textureWidth == dataWidth && textureHeight == waterfallHeight
-                && std::isfinite(textureViewBandwidth) && textureViewBandwidth > 0.0
-                && std::isfinite(textureViewOffset);
-            // Keep the FFT trace on the displayed texture during rapid input.
-            // Its target remap is performed once when the quiet-period rebuild
-            // actually starts, rather than once for every drag/wheel event.
-            if (!hasDisplayedSourceTexture) {
-                updateFFTViewForCurrentView();
-            }
+            updateFFTViewForCurrentView();
         }
 
         waterfallRebuildActive = false;
@@ -1286,13 +1276,6 @@ namespace ImGui {
         // spread over several UI frames, so a subsequent view change cancels
         // this job through updateWaterfallFb().
         if (waterfallRebuildPending || !waterfallRebuildActive) {
-            if (waterfallRebuildForView && waterfallViewTransitionRequested
-                && !waterfall_transition_policy::sameView(
-                    viewBandwidth, viewOffset, lastFFTViewBandwidth, lastFFTViewOffset)) {
-                // The existing quiet period has expired. Commit the new FFT
-                // presentation mapping exactly once before rebuilding history.
-                updateFFTViewForCurrentView();
-            }
             waterfallRebuildPending = false;
             waterfallRebuildActive = true;
             waterfallRebuildInitialCount = std::clamp(fftLines, 0, waterfallHeight);
@@ -1913,13 +1896,10 @@ namespace ImGui {
     void WaterFall::pushFFT() {
         if (rawFFTs == NULL) { return; }
         std::lock_guard<std::recursive_mutex> lck(latestFFTMtx);
-        const bool useCommittedView = waterfall_transition_policy::shouldUseCommittedView(
-            waterfallViewRebuildDeferred, waterfallViewTransitionRequested,
-            viewBandwidth, viewOffset, lastFFTViewBandwidth, lastFFTViewOffset);
         const double processingBandwidth =
-            useCommittedView ? lastFFTViewBandwidth : viewBandwidth;
+            waterfallViewRebuildDeferred ? lastFFTViewBandwidth : viewBandwidth;
         const double processingOffset =
-            useCommittedView ? lastFFTViewOffset : viewOffset;
+            waterfallViewRebuildDeferred ? lastFFTViewOffset : viewOffset;
         double offsetRatio = processingOffset / (wholeBandwidth / 2.0);
         int drawDataSize = (processingBandwidth / wholeBandwidth) * rawFFTSize;
         int drawDataStart = (((double)rawFFTSize / 2.0) * (offsetRatio + 1)) - (drawDataSize / 2);
@@ -1930,22 +1910,12 @@ namespace ImGui {
                    currentRawLine, latestFFT);
 
             if (waterfallViewLiveQueueActive && waterfallHeight > 0 && dataWidth > 0 && waterfallViewLiveRows.size() == (size_t)dataWidth * (size_t)waterfallHeight && waterfallViewLiveTempData.size() == (size_t)dataWidth && waterfallViewLiveRowIndices.size() == (size_t)waterfallHeight && std::isfinite(textureViewBandwidth) && textureViewBandwidth > 0.0) {
-                if (waterfall_transition_policy::sameView(
-                        processingBandwidth, processingOffset,
-                        textureViewBandwidth, textureViewOffset)) {
-                    // latestFFT already represents the visible source texture.
-                    // Reuse that mapping instead of scanning the same FFT row twice.
-                    memcpy(waterfallViewLiveTempData.data(), latestFFT,
-                           (size_t)dataWidth * sizeof(float));
-                }
-                else {
-                    const int sourceSize = std::clamp(
-                        (int)((textureViewBandwidth / wholeBandwidth) * rawFFTSize), 1, rawFFTSize);
-                    const double sourceOffsetRatio = textureViewOffset / (wholeBandwidth / 2.0);
-                    const int sourceStart = (int)(((double)rawFFTSize / 2.0) * (sourceOffsetRatio + 1.0)) - (sourceSize / 2);
-                    doZoom(sourceStart, sourceSize, rawFFTSize, dataWidth,
-                           currentRawLine, waterfallViewLiveTempData.data());
-                }
+                const int sourceSize = std::clamp(
+                    (int)((textureViewBandwidth / wholeBandwidth) * rawFFTSize), 1, rawFFTSize);
+                const double sourceOffsetRatio = textureViewOffset / (wholeBandwidth / 2.0);
+                const int sourceStart = (int)(((double)rawFFTSize / 2.0) * (sourceOffsetRatio + 1.0)) - (sourceSize / 2);
+                doZoom(sourceStart, sourceSize, rawFFTSize, dataWidth,
+                       currentRawLine, waterfallViewLiveTempData.data());
 
                 // Keep the source FFT trace live while its matching Waterfall
                 // history is rebuilt. Both use the same original frequency map.

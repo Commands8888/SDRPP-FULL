@@ -43,16 +43,6 @@ int main() {
     assert(clampViewOffset(std::numeric_limits<double>::quiet_NaN(),
                            200000.0, 8000000.0) == 0.0);
 
-    // While a new view is waiting for the quiet period, continue producing FFT
-    // rows in the committed texture mapping. After the view is committed, use
-    // the requested mapping; a deferred request stays on the active mapping.
-    assert(shouldUseCommittedView(false, true, 20.0, 4.0, 10.0, 0.0));
-    assert(!shouldUseCommittedView(false, true, 20.0, 4.0, 20.0, 4.0));
-    assert(!shouldUseCommittedView(false, false, 20.0, 4.0, 10.0, 0.0));
-    assert(shouldUseCommittedView(true, true, 20.0, 4.0, 20.0, 4.0));
-    assert(sameView(20.0, 4.0, 20.0, 4.0));
-    assert(!sameView(20.0, 4.0, 20.0, 4.0001));
-
     const View midpoint = interpolateView(10.0, -2.0, 2.0, 6.0, 0.5);
     assert(std::abs(midpoint.bandwidth - 6.0) < 0.0001);
     assert(std::abs(midpoint.offset - 2.0) < 0.0001);

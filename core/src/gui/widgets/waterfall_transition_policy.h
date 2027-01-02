@@ -45,23 +45,6 @@ namespace waterfall_transition_policy {
         float maximum;
     };
 
-    inline bool sameView(double firstBandwidth, double firstOffset,
-                         double secondBandwidth, double secondOffset) {
-        return firstBandwidth == secondBandwidth && firstOffset == secondOffset;
-    }
-
-    // Keep FFT rows in the committed texture mapping while a requested view is
-    // still waiting for the existing quiet period. Once the FFT view is
-    // committed, normal processing switches to the requested mapping.
-    inline bool shouldUseCommittedView(bool rebuildDeferred, bool transitionRequested,
-                                       double requestedBandwidth, double requestedOffset,
-                                       double committedBandwidth, double committedOffset) {
-        return rebuildDeferred
-            || (transitionRequested
-                && !sameView(requestedBandwidth, requestedOffset,
-                             committedBandwidth, committedOffset));
-    }
-
     inline View interpolateView(double fromBandwidth, double fromOffset, double toBandwidth, double toOffset, double progress) {
         const double t = (double)smoothstep((float)progress);
         return {
