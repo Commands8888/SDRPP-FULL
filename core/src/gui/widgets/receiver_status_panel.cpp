@@ -121,10 +121,10 @@ namespace {
         const float barWidth = width - 18.0f * scale;
         const float barHeight = 2.0f * scale;
         drawList->AddRectFilled(ImVec2(barX, barY),
-                                ImVec2(barX + barWidth * 0.70f, barY + barHeight), kGreen);
-        drawList->AddRectFilled(ImVec2(barX + barWidth * 0.70f, barY),
-                                ImVec2(barX + barWidth * 0.85f, barY + barHeight), kYellow);
-        drawList->AddRectFilled(ImVec2(barX + barWidth * 0.85f, barY),
+                                ImVec2(barX + barWidth * 0.36f, barY + barHeight), kGreen);
+        drawList->AddRectFilled(ImVec2(barX + barWidth * 0.36f, barY),
+                                ImVec2(barX + barWidth * 0.48f, barY + barHeight), kYellow);
+        drawList->AddRectFilled(ImVec2(barX + barWidth * 0.48f, barY),
                                 ImVec2(barX + barWidth, barY + barHeight), kRed);
 
         float target = 0.0f;
