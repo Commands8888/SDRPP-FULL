@@ -97,6 +97,7 @@ namespace ImGui {
         void updatePalletteFromArray(float* colors, int colorCount);
 
         void setCenterFrequency(double freq);
+        void setCenterFrequencyAndViewOffset(double freq, double offset);
         double getCenterFrequency();
 
         void setBandwidth(double bandWidth);
