@@ -127,17 +127,18 @@ namespace {
         drawList->AddRectFilled(ImVec2(barX + barWidth * 0.85f, barY),
                                 ImVec2(barX + barWidth, barY + barHeight), kRed);
 
-        float target = std::isfinite(levelDbfs)
-            ? std::clamp((levelDbfs + kMeterRangeDb) / kMeterRangeDb, 0.0f, 1.0f)
-            : 0.0f;
+        float target = 0.0f;
+        if (std::isfinite(levelDbfs)) {
+            target = std::clamp((levelDbfs + kMeterRangeDb) / kMeterRangeDb, 0.0f, 1.0f);
+        }
         static float needlePosition = 0.0f;
         const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
         const float smoothing = 1.0f - std::exp(-dt * 18.0f);
         needlePosition += (target - needlePosition) * smoothing;
 
         const float needleX = left + (right - left) * needlePosition;
-        const float needleY = pos.y + 18.0f * scale -
-            std::sin(3.14159265358979323846f * needlePosition) * 10.0f * scale;
+        const float needleY = pos.y + (18.0f * scale) -
+                              (std::sin(3.14159265358979323846f * needlePosition) * 10.0f * scale);
         const ImVec2 needleTip(needleX, needleY);
         drawList->AddLine(ImVec2(pivotX, pivotY), needleTip, kNeedle, std::max(1.25f, 1.25f * scale));
         drawList->AddCircleFilled(ImVec2(pivotX, pivotY), 2.0f * scale, kPivot);
