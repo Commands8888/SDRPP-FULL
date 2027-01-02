@@ -2191,16 +2191,18 @@ namespace ImGui {
 
         const bool centerChanged = centerFreq != freq;
         const bool viewChanged = viewOffset != offset;
-        if (!centerChanged && !viewChanged) { return; }
 
-        centerFreq = freq;
-        viewOffset = offset;
-        lowerFreq = (centerFreq + viewOffset) - (viewBandwidth / 2.0);
-        upperFreq = (centerFreq + viewOffset) + (viewBandwidth / 2.0);
+        if (centerChanged || viewChanged) {
+            centerFreq = freq;
+            viewOffset = offset;
+            lowerFreq = (centerFreq + viewOffset) - (viewBandwidth / 2.0);
+            upperFreq = (centerFreq + viewOffset) + (viewBandwidth / 2.0);
 
-        // Publish the final tuning window once. Center tuning must not trigger
-        // an intermediate edge-view rebuild before returning to offset zero.
-        if (_fullUpdate) { updateWaterfallFb(); }
+            // Publish the final tuning window once. Center tuning must not
+            // trigger an intermediate edge-view rebuild before offset zero.
+            if (_fullUpdate) { updateWaterfallFb(); }
+        }
+
         updateAllVFOs();
     }
 
