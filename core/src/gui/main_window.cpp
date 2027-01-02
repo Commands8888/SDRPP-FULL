@@ -553,13 +553,13 @@ void MainWindow::draw() {
     // Use only the genuinely free gap between the tuning controls and the
     // existing right-anchored S-meter. When the window is shortened, omit the
     // auxiliary panel rather than squeezing or moving any original control.
-    const float receiverPanelWidth = (148.0f + 8.0f + 116.0f) * style::uiScale;
+    const float receiverPanelWidth = (174.0f + 8.0f + 124.0f) * style::uiScale;
     const float receiverPanelGap = 8.0f * style::uiScale;
     const float receiverPanelLeft = meterPos - receiverPanelGap - receiverPanelWidth;
     const float receiverPanelMinLeft = ImGui::GetCursorPosX() + receiverPanelGap;
     if (receiverPanelLeft >= receiverPanelMinLeft) {
-        const float receiverPanelHeight = 38.0f * style::uiScale;
-        const float meterCenterY = origY + (5.0f * style::uiScale) + 13.0f;
+        const float receiverPanelHeight = 42.0f * style::uiScale;
+        const float meterCenterY = origY + (5.0f * style::uiScale) + 13.0f + (3.0f * style::uiScale);
         const ImVec2 receiverPanelPos(
             ImGui::GetWindowPos().x + receiverPanelLeft,
             ImGui::GetWindowPos().y + meterCenterY - (receiverPanelHeight * 0.5f));
