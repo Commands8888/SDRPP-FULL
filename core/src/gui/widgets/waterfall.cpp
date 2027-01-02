@@ -219,7 +219,7 @@ namespace ImGui {
             && std::isfinite(textureViewBandwidth) && textureViewBandwidth > 0.0
             && std::isfinite(textureViewOffset);
 
-        if (waterfallViewTransitionActive && waterfallViewTransitionTargetReady) {
+        if (waterfallVisible && waterfallViewTransitionActive && waterfallViewTransitionTargetReady) {
             const float elapsedMs = std::chrono::duration<float, std::milli>(
                 std::chrono::steady_clock::now() - waterfallViewTransitionStart).count();
             const float progress = elapsedMs
@@ -230,7 +230,7 @@ namespace ImGui {
             displayViewBandwidth = displayed.bandwidth;
             displayViewOffset = displayed.offset;
         }
-        else if (textureViewValid
+        else if (waterfallVisible && textureViewValid
                  && (waterfallViewTransitionRequested || waterfallViewTransitionTargetReady
                      || waterfallViewRebuildDeferred || waterfallRebuildPending
                      || waterfallRebuildActive)) {
@@ -1222,7 +1222,7 @@ namespace ImGui {
         }
         fftViewDisplayValid = true;
         fftViewTransitionActive = true;
-        fftViewTransitionWaiting = waterfallViewTransitionRequested
+        fftViewTransitionWaiting = waterfallVisible && waterfallViewTransitionRequested
             && textureId != 0 && textureWidth == dataWidth && textureHeight == waterfallHeight;
         fftViewTransitionStart = std::chrono::steady_clock::now();
 
@@ -1822,7 +1822,7 @@ namespace ImGui {
             fftResizePending = false;
         }
 
-        if (waterfallViewTransitionRequested && waterfallViewTransitionTargetReady
+        if (waterfallVisible && waterfallViewTransitionRequested && waterfallViewTransitionTargetReady
             && !waterfallViewTransitionActive && !waterfallTransitionActive
             && textureId != 0 && transitionTextureId != 0
             && textureWidth == dataWidth && textureHeight == waterfallHeight
@@ -2590,6 +2590,11 @@ namespace ImGui {
             flog::error("Null rawFFT");
         }
         waterfallVisible = true;
+        if (textureId != 0 && std::isfinite(textureViewBandwidth)
+            && textureViewBandwidth > 0.0 && std::isfinite(textureViewOffset)) {
+            lastFFTViewBandwidth = textureViewBandwidth;
+            lastFFTViewOffset = textureViewOffset;
+        }
         onResize();
         memset(rawFFTs, 0, waterfallHeight * rawFFTSize * sizeof(float));
         updateWaterfallFb();
@@ -2599,6 +2604,24 @@ namespace ImGui {
     void WaterFall::hideWaterfall() {
         buf_mtx.lock();
         waterfallVisible = false;
+        waterfallTransitionPending = false;
+        waterfallTransitionActive = false;
+        waterfallTransitionForView = false;
+        waterfallTransitionForContrastAfterView = false;
+        waterfallTransitionIsContrast = false;
+        waterfallViewTransitionActive = false;
+        waterfallViewTransitionTargetReady = false;
+        waterfallViewTransitionRequested = false;
+        waterfallViewRebuildDeferred = false;
+        waterfallContrastRebuildDeferred = false;
+        waterfallViewLiveQueueActive = false;
+        waterfallViewLiveHead = 0;
+        waterfallViewLiveCount = 0;
+        waterfallRebuildPending = false;
+        waterfallRebuildActive = false;
+        waterfallRebuildForView = false;
+        fftViewTransitionActive = false;
+        fftViewTransitionWaiting = false;
         onResize();
         buf_mtx.unlock();
     }
