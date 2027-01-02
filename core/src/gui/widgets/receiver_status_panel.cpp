@@ -81,7 +81,6 @@ namespace {
         const float right = end.x - 8.0f * scale;
         const float pivotX = (left + right) * 0.5f;
         const float pivotY = pos.y + height - 10.0f * scale;
-        const float radius = height - 14.0f * scale;
         // The eight labels are visual reference points across the complete
         // -90..0 dBFS excursion. They do not introduce a second S-unit meter.
         static constexpr float tickFractions[] = {
@@ -174,8 +173,10 @@ namespace receiver_status_panel {
         const float height = kPanelHeight * scale;
         const float gap = kPanelGap * scale;
 
-        drawAnalog(drawList, position, analogWidth, height, levelDbfs, deltaTime);
-        drawClock(drawList, ImVec2(position.x + analogWidth + gap, position.y),
-                  clockWidth, height);
+        // The clock sits to the left of the analog meter; the original
+        // digital S-meter remains farther right in the main toolbar.
+        drawClock(drawList, position, clockWidth, height);
+        drawAnalog(drawList, ImVec2(position.x + clockWidth + gap, position.y),
+                   analogWidth, height, levelDbfs, deltaTime);
     }
 }
