@@ -231,6 +231,7 @@ namespace ImGui {
         void onResize();
         void updateWaterfallFb(bool contrastOnly = false);
         void updateFFTViewForCurrentView();
+        void updateDisplayedView();
         void rebuildWaterfallFb();
         void updateWaterfallTexture();
         void updateAllVFOs(bool checkRedrawRequired = false);
@@ -249,6 +250,8 @@ namespace ImGui {
         bool waterfallViewTransitionActive = false;
         bool waterfallViewTransitionTargetReady = false;
         bool waterfallViewTransitionRequested = false;
+        bool waterfallViewRebuildDeferred = false;
+        bool waterfallContrastRebuildDeferred = false;
         int waterfallTransitionDurationMs = 180;
         std::chrono::steady_clock::time_point waterfallTransitionStart;
         std::chrono::steady_clock::time_point waterfallViewTransitionStart;
@@ -273,6 +276,13 @@ namespace ImGui {
         std::vector<uint32_t> waterfallRebuildPixels;
         std::vector<uint32_t> waterfallRebuildLiveRows;
         std::vector<float> waterfallRebuildTempData;
+        std::vector<uint32_t> waterfallViewLiveRows;
+        std::vector<float> waterfallViewLiveTempData;
+        std::vector<int> waterfallViewLiveRowIndices;
+        int waterfallViewLiveHead = 0;
+        int waterfallViewLiveCount = 0;
+        int waterfallViewLiveTextureHead = 0;
+        bool waterfallViewLiveQueueActive = false;
         int waterfallHead = 0;
         std::vector<int> waterfallDirtyRows;
         std::vector<unsigned char> waterfallRowDirty;
@@ -312,6 +322,10 @@ namespace ImGui {
 
         double viewBandwidth;
         double viewOffset;
+        double displayViewBandwidth = 1.0;
+        double displayViewOffset = 0.0;
+        double displayLowerFreq = 0.0;
+        double displayUpperFreq = 0.0;
 
         double lowerFreq;
         double upperFreq;
@@ -322,7 +336,7 @@ namespace ImGui {
         int vfoRef = REF_CENTER;
 
         // Absolute values
-        double centerFreq;
+        double centerFreq = 0.0;
         double wholeBandwidth;
 
         // Ranges
@@ -344,6 +358,7 @@ namespace ImGui {
         std::vector<float> fftHoldTransitionFrom;
         bool fftViewDisplayValid = false;
         bool fftViewTransitionActive = false;
+        bool fftViewTransitionWaiting = false;
         std::chrono::steady_clock::time_point fftViewTransitionStart;
         double lastFFTViewBandwidth = 0.0;
         double lastFFTViewOffset = 0.0;

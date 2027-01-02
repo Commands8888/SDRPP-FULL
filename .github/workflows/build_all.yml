@@ -67,6 +67,15 @@ jobs:
             c++ -std=c++17 -Wall -Wextra -Werror -Icore/src tests/waterfall_ring_buffer.cpp -o "$RUNNER_TEMP/waterfall_ring_buffer"
             "$RUNNER_TEMP/waterfall_ring_buffer"
 
+    test_waterfall_transition_policy:
+        runs-on: ubuntu-latest
+        steps:
+        - uses: actions/checkout@v5
+        - name: Test smooth Waterfall view transitions and texture coverage
+          run: |
+            c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Icore/src tests/waterfall_transition_policy.cpp -o "$RUNNER_TEMP/waterfall_transition_policy"
+            "$RUNNER_TEMP/waterfall_transition_policy"
+
     prepare:
         # Version read and AppImage change-detection share one full-history checkout;
         # neither needs a separate runner.
