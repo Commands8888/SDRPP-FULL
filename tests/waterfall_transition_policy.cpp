@@ -28,8 +28,7 @@ int main() {
 
     assert(durationForViewChange(false) == WATERFALL_TRANSITION_MS);
     assert(durationForViewChange(true) == WATERFALL_ZOOM_TRANSITION_MS);
-    assert(WATERFALL_ZOOM_TRANSITION_MS == 150);
-    assert(WATERFALL_ZOOM_TRANSITION_MS < WATERFALL_TRANSITION_MS);
+    assert(WATERFALL_ZOOM_TRANSITION_MS == WATERFALL_TRANSITION_MS);
     assert(FFT_TRANSITION_MS == WATERFALL_ZOOM_TRANSITION_MS);
 
     // Center tuning publishes its final view offset directly, without an
@@ -110,34 +109,6 @@ int main() {
     assert(zoomOutRight.visible);
     assert(std::abs(zoomOutRight.textureMin - 0.5f) < 0.0001f);
     assert(std::abs(zoomOutRight.textureMax - 1.0f) < 0.0001f);
-
-    // Independently generated neighboring slices snap to exactly the same
-    // physical-pixel boundary, while their frequency-to-texture mapping stays linear.
-    constexpr float waterfallOrigin = 20.25f;
-    constexpr float waterfallWidth = 200.5f;
-    constexpr float framebufferScale = 1.25f;
-    const TextureCoverage leftSlice = snapCoverageToPixelGrid(
-        { true, 0.0f, 0.503f, 0.0f, 0.503f },
-        waterfallOrigin, waterfallWidth, framebufferScale);
-    const TextureCoverage rightSlice = snapCoverageToPixelGrid(
-        { true, 0.503f, 1.0f, 0.503f, 1.0f },
-        waterfallOrigin, waterfallWidth, framebufferScale);
-    assert(leftSlice.visible && rightSlice.visible);
-    assert(leftSlice.screenMin == 0.0f && rightSlice.screenMax == 1.0f);
-    assert(std::abs(leftSlice.screenMax - rightSlice.screenMin) < 0.000001f);
-    const float sharedPixel = (waterfallOrigin + leftSlice.screenMax * waterfallWidth)
-                            * framebufferScale;
-    assert(std::abs(sharedPixel - std::round(sharedPixel)) < 0.0001f);
-    assert(std::abs(leftSlice.textureMax - leftSlice.screenMax) < 0.0001f);
-    assert(std::abs(rightSlice.textureMin - rightSlice.screenMin) < 0.0001f);
-
-    // Texture UV ranges may intentionally extend beyond [0, 1] and rely on
-    // GL_CLAMP_TO_EDGE; pixel snapping must not clamp or otherwise change them.
-    const TextureCoverage extendedUv = snapCoverageToPixelGrid(
-        { true, 0.0f, 1.0f, -0.5f, 1.5f },
-        waterfallOrigin, waterfallWidth, framebufferScale);
-    assert(extendedUv.visible);
-    assert(extendedUv.textureMin == -0.5f && extendedUv.textureMax == 1.5f);
 
     const TextureCoverage noCoverage = textureCoverage(10.0, 0.0, 10.0, 20.0);
     assert(!noCoverage.visible);

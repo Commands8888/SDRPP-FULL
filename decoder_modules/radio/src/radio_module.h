@@ -797,8 +797,7 @@ private:
             return;
         }
 
-        if (!insideFFT) { return; }
-        const bool mouseClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) || !insideFFT) { return; }
 
         for (int filter = 0; filter < 2; ++filter) {
             const auto& band = profile.filters[filter];
@@ -827,26 +826,12 @@ private:
                 (module->selectedDemodID == RADIO_DEMOD_AM)
                     ? (filter == 1)
                     : (module->selectedDemodID != RADIO_DEMOD_LSB);
-            const bool nearLeftEdge = barWidthPixels > 16.0f && distanceLeft <= 8.0f;
-            const bool nearRightEdge = barWidthPixels > 16.0f && distanceRight <= 8.0f;
-
-            // Match the main VFO's horizontal-resize cursor on hover. Mark the
-            // edge as handled so later VFO hit-testing cannot replace the cursor.
-            if (!mouseClicked) {
-                if (nearLeftEdge || nearRightEdge) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-                    gui::waterfall.inputHandled = true;
-                    return;
-                }
-                continue;
-            }
-
             int dragMode = NOTCH_DRAG_CENTER;
-            if (nearLeftEdge) {
+            if (barWidthPixels > 16.0f && distanceLeft <= 8.0f) {
                 dragMode = lowAudioEdgeOnLeft
                     ? NOTCH_DRAG_LOW_EDGE : NOTCH_DRAG_HIGH_EDGE;
             }
-            else if (nearRightEdge) {
+            else if (barWidthPixels > 16.0f && distanceRight <= 8.0f) {
                 dragMode = lowAudioEdgeOnLeft
                     ? NOTCH_DRAG_HIGH_EDGE : NOTCH_DRAG_LOW_EDGE;
             }

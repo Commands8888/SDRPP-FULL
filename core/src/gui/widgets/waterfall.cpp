@@ -1266,9 +1266,7 @@ namespace ImGui {
 
         // Do not spend CPU rebuilding a view that is still being changed by
         // a drag or wheel gesture. Start only after a short quiet interval.
-        if (waterfallRebuildPending && !waterfallRebuildActive
-            && (std::chrono::steady_clock::now() - waterfallRebuildRequestedAt)
-                < std::chrono::milliseconds(waterfall_rebuild_policy::VIEW_CHANGE_QUIET_MS)) {
+        if (waterfallRebuildPending && !waterfallRebuildActive && (std::chrono::steady_clock::now() - waterfallRebuildRequestedAt) < std::chrono::milliseconds(120)) {
             return;
         }
 

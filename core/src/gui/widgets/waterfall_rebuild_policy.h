@@ -6,7 +6,6 @@
 namespace waterfall_rebuild_policy {
 
 constexpr size_t MAX_SAMPLES_PER_FRAME = 1U << 20;
-constexpr int VIEW_CHANGE_QUIET_MS = 60;
 
 inline int rowsPerBatch(int samplesPerRow) {
     if (samplesPerRow <= 0) { return 1; }
