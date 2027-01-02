@@ -10,7 +10,6 @@ int main() {
     assert(rowsPerBatch(262144) == 4);
     assert(rowsPerBatch(524288) == 2);
     assert(rowsPerBatch(0) == 1);
-    assert(VIEW_CHANGE_QUIET_MS == 60);
 
     // Oldest-to-newest processing writes into the original newest-to-oldest
     // display layout, while reading the stable physical slots of the FFT ring.

@@ -6,7 +6,7 @@
 namespace waterfall_transition_policy {
 
     constexpr int WATERFALL_TRANSITION_MS = 180;
-    constexpr int WATERFALL_ZOOM_TRANSITION_MS = 150;
+    constexpr int WATERFALL_ZOOM_TRANSITION_MS = 180;
     constexpr int FFT_TRANSITION_MS = WATERFALL_ZOOM_TRANSITION_MS;
 
     inline int durationForViewChange(bool viewChanged) {
@@ -163,53 +163,6 @@ namespace waterfall_transition_policy {
             coverage.textureMin + (textureSpan * first),
             coverage.textureMin + (textureSpan * last)
         };
-    }
-
-    // Keep adjacent cropped texture quads on the same physical pixel boundary.
-    // UVs move with the boundary so this remains a crop, not a rescale.
-    inline TextureCoverage snapCoverageToPixelGrid(const TextureCoverage& coverage,
-                                                   float screenOrigin, float screenWidth,
-                                                   float framebufferScale) {
-        if (!coverage.visible || !std::isfinite(coverage.screenMin)
-            || !std::isfinite(coverage.screenMax)
-            || !std::isfinite(coverage.textureMin)
-            || !std::isfinite(coverage.textureMax)
-            || !std::isfinite(screenOrigin) || !std::isfinite(screenWidth)
-            || screenWidth <= 0.0f) {
-            return { false, 0.0f, 0.0f, 0.0f, 0.0f };
-        }
-
-        const float pixelScale =
-            (std::isfinite(framebufferScale) && framebufferScale > 0.0f)
-                ? framebufferScale : 1.0f;
-        const auto snapBoundary = [&](float normalized) {
-            if (normalized <= 0.0f || normalized >= 1.0f) { return normalized; }
-            const float pixel = (screenOrigin + normalized * screenWidth) * pixelScale;
-            return std::clamp((std::round(pixel) / pixelScale - screenOrigin) / screenWidth,
-                              0.0f, 1.0f);
-        };
-
-        const float snappedMin = snapBoundary(coverage.screenMin);
-        const float snappedMax = snapBoundary(coverage.screenMax);
-        if (!(snappedMax > snappedMin)) {
-            return { false, 0.0f, 0.0f, 0.0f, 0.0f };
-        }
-
-        const float originalSpan = coverage.screenMax - coverage.screenMin;
-        if (!(originalSpan > 0.0f)) {
-            return { false, 0.0f, 0.0f, 0.0f, 0.0f };
-        }
-        const float uvPerScreen = (coverage.textureMax - coverage.textureMin) / originalSpan;
-        const float snappedTextureMin =
-            coverage.textureMin + (snappedMin - coverage.screenMin) * uvPerScreen;
-        const float snappedTextureMax =
-            coverage.textureMin + (snappedMax - coverage.screenMin) * uvPerScreen;
-
-        if (!std::isfinite(snappedTextureMin) || !std::isfinite(snappedTextureMax)
-            || !(snappedTextureMax > snappedTextureMin)) {
-            return { false, 0.0f, 0.0f, 0.0f, 0.0f };
-        }
-        return { true, snappedMin, snappedMax, snappedTextureMin, snappedTextureMax };
     }
 
 } // namespace waterfall_transition_policy
